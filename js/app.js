@@ -8,13 +8,6 @@ const view = () => $('#view');
 let busy = false;
 let skipAnim = false;
 
-function itemVisual(item, color) {
-  const imgUrl = findSkinImageUrl(item.name);
-  if (!imgUrl) return art(item.shape, color);
-
-  return `<img class="skin-pic" src="${esc(imgUrl)}" alt="${esc(item.name)}" data-shape="${esc(item.shape || 'rifle')}" data-color="${esc(color)}" loading="lazy" decoding="async">`;
-}
-
 function tigerCoinSvg(cls = 'tc-coin') {
   return `
     <svg class="${cls}" viewBox="0 0 28 28" fill="none" aria-hidden="true">
@@ -73,16 +66,6 @@ function wpick(a) {
   let r = Math.random() * a.reduce((s, x) => s + x.w, 0);
   for (const x of a) { if ((r -= x.w) < 0) return x; }
   return a[a.length - 1];
-}
-
-// Простые веса без сложных правил: чем дороже предмет, тем меньше вес
-function autoWeights(_casePrice, items) {
-  if (!Array.isArray(items) || !items.length) return [];
-  return items.map(it => {
-    const p = Math.max(0.01, +it.price || 0.01);
-    const w = +(100 / p).toFixed(4);
-    return { ...it, price: p, w };
-  });
 }
 
 const card = (i, x = '', cls = '') =>
@@ -155,7 +138,7 @@ function casePage(c) {
       <label class="chk"><input type="checkbox" id="noanim" ${V.noAnim ? 'checked' : ''} style="width:auto"> Без анимации</label>
     </div>
     <h3>Содержимое и шансы</h3>
-    <div class="grid">
+    <div class="grid case-items">
       ${c.items.slice().sort((a, b) => b.price - a.price).map(i => card(i, `<em>${fmtPct(i.w / tot * 100)}</em>`)).join('')}
     </div>`;
 
@@ -242,7 +225,7 @@ function casePage(c) {
 }
 
 /* ---------- Апгрейдер ---------- */
-const U = { uids: [], addBal: 0, tgt: null, sortDir: 'asc' };
+const U = { uids: [], addBal: 0, tgt: null, sortDir: 'asc', search: '' };
 
 function cleanUids() {
   U.uids = U.uids.filter(id => S.inv.some(i => i.uid === id));
@@ -339,6 +322,8 @@ function viewUp() {
   const tg = allItems()
     .filter(i => i.price > s)
     .sort((a, b) => U.sortDir === 'asc' ? a.price - b.price : b.price - a.price);
+  const query = U.search.trim().toLocaleLowerCase();
+  const shownTargets = tg.filter(i => i.name.toLocaleLowerCase().includes(query));
 
   view().innerHTML = `
     <div class="up-top">
@@ -413,16 +398,17 @@ function viewUp() {
 
       <div class="panel">
         <div class="up-list-h">
-          <h3>Выбрать предмет (${tg.length})</h3>
+          <h3>Выбрать предмет (<span id="targetCount">${shownTargets.length}</span>)</h3>
           <button class="sort-btn" id="sortPrice" type="button">
             <span>Цена</span>
             ${sortArrowSvg(U.sortDir)}
           </button>
         </div>
-        <div class="scroll grid" style="grid-template-columns:repeat(auto-fill,minmax(122px,1fr))">
+        <input class="target-search" id="targetSearch" type="search" value="${esc(U.search)}" placeholder="Поиск по названию" aria-label="Поиск по названию">
+        <div class="scroll grid" id="targetList" style="grid-template-columns:repeat(auto-fill,minmax(122px,1fr))">
           ${tg.length
-            ? tg.map(i => card(i, '', `pick ${U.tgt && U.tgt.name === i.name ? 'sel' : ''}" data-t="${esc(i.name)}`)).join('')
-            : '<div class="empty">Нет предметов дороже ставки</div>'}
+            ? `${shownTargets.map(i => card(i, '', `pick ${U.tgt && U.tgt.name === i.name ? 'sel' : ''}" data-t="${esc(i.name)}" data-search="${esc(i.name.toLocaleLowerCase())}`)).join('')}<div class="empty" id="targetEmpty" ${shownTargets.length ? 'hidden' : ''}>Ничего не найдено</div>`
+            : '<div class="empty" id="targetEmpty">Нет предметов дороже ставки</div>'}
         </div>
       </div>
     </div>`;
@@ -439,6 +425,22 @@ function viewUp() {
   $('#sortPrice').onclick = () => {
     U.sortDir = U.sortDir === 'asc' ? 'desc' : 'asc';
     render();
+  };
+
+  $('#targetSearch').oninput = e => {
+    U.search = e.target.value;
+    const q = U.search.trim().toLocaleLowerCase();
+    const cards = $$('[data-t]', $('#targetList'));
+    let visible = 0;
+    cards.forEach(item => {
+      item.hidden = !item.dataset.search.includes(q);
+      if (!item.hidden) visible++;
+    });
+    $('#targetCount').textContent = visible;
+    const empty = $('#targetEmpty');
+    empty.hidden = cards.length > 0 && visible > 0;
+    if (!cards.length) empty.textContent = 'Нет предметов дороже ставки';
+    else empty.textContent = 'Ничего не найдено';
   };
 
   $$('[data-rm]').forEach(e => e.onclick = () => {
@@ -521,7 +523,7 @@ async function spin() {
 
   if (res0.outcome === 'miss') {
     busy = false;
-    U.uids = []; U.addBal = 0; U.tgt = null;
+    U.uids = []; U.addBal = 0; U.tgt = null; U.search = '';
     modal(`<h3 class="lose" style="margin-top:0">Неудача</h3><p class="inline-price">Ставка сгорела: ${coinPrice(s)}</p>`);
     render();
     return;
@@ -726,7 +728,6 @@ if ($('#reset')) {
     }
   };
 }
-render();
 render();
 if (typeof loadSkinImages === 'function') {
   loadSkinImages(() => {

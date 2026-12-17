@@ -9,30 +9,52 @@ const RAR = {
 };
 const rarOf = (p, s) => s === 'knife' ? 'knife' : p < 10 ? 'common' : p < 40 ? 'uncommon' : p < 150 ? 'rare' : p < 500 ? 'epic' : 'legend';
 
-// Минимальная наценка цены кейса над самым дешёвым предметом (в %)
-const MIN_CASE_MARKUP_PCT = 30;
+const CASE_RETURN_RATE = 0.8;
+const CASE_SPECIAL_CHANCE = 0.0026;
 
-// Автоматический расчёт весов:
-// если цена кейса низкая — дешёвые предметы имеют высокий вес, дорогие — низкий;
-// если цена кейса высокая — вес дорогих предметов заметно выше, а дешёвых ниже.
-function autoWeights(casePrice, items) {
-  const cp = Math.max(0.1, +casePrice || 1);
-  return items.map(i => {
-    const price = Math.max(0.01, +i.price || 1);
-    const ratio = price / cp;
+function weightsForAverage(items, target) {
+  const min = Math.min(...items.map(i => i.price));
+  const max = Math.max(...items.map(i => i.price));
+  if (!items.length || target <= min || target >= max) {
+    throw new RangeError('Целевая выплата должна быть между ценами предметов');
+  }
 
-    if (price >= 1000000 && ratio > 5000) {
-      return { ...i, w: 0.001 };
-    }
+  const weightsAt = exponent => {
+    const logs = items.map(i => -exponent * Math.log(i.price));
+    const maxLog = Math.max(...logs);
+    return logs.map(x => Math.exp(Math.max(-700, x - maxLog)));
+  };
+  const averageAt = exponent => {
+    const weights = weightsAt(exponent);
+    const total = weights.reduce((sum, w) => sum + w, 0);
+    return weights.reduce((sum, w, i) => sum + items[i].price * w, 0) / total;
+  };
 
-    if (ratio > 1) {
-      const w = 36 / Math.pow(ratio, 1.5);
-      return { ...i, w: Math.max(0.001, w) };
-    } else {
-      const w = (120 / Math.pow(cp, 0.55)) * Math.pow(1 / Math.max(0.05, ratio), 0.35);
-      return { ...i, w: Math.max(0.05, w) };
-    }
-  });
+  let low = -20, high = 20;
+  for (let i = 0; i < 80; i++) {
+    const mid = (low + high) / 2;
+    if (averageAt(mid) > target) low = mid;
+    else high = mid;
+  }
+
+  const weights = weightsAt((low + high) / 2);
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  return weights.map(w => w / total);
+}
+
+function caseDrops(casePrice, items) {
+  const special = items.filter(i => i.shape === 'knife' || i.shape === 'gloves');
+  const standard = items.filter(i => i.shape !== 'knife' && i.shape !== 'gloves');
+  const specialRaw = special.map(i => 1 / Math.sqrt(i.price));
+  const specialTotal = specialRaw.reduce((sum, w) => sum + w, 0);
+  const specialAverage = special.reduce((sum, i, idx) => sum + i.price * specialRaw[idx], 0) / specialTotal;
+  const standardTarget = (casePrice * CASE_RETURN_RATE - CASE_SPECIAL_CHANCE * specialAverage) / (1 - CASE_SPECIAL_CHANCE);
+  const standardWeights = weightsForAverage(standard, standardTarget);
+
+  return [
+    ...standard.map((item, i) => ({ ...item, w: standardWeights[i] * (1 - CASE_SPECIAL_CHANCE) })),
+    ...special.map((item, i) => ({ ...item, w: specialRaw[i] / specialTotal * CASE_SPECIAL_CHANCE }))
+  ];
 }
 
 // Базовый шанс зелёной зоны (1.5%) и спад на каждом шаге стрика
@@ -97,10 +119,166 @@ const CATALOG = [
   ['Karambit | Case Hardened', 6000000, 'knife']
 ].map(([name, price, shape]) => ({ name, price, shape, r: rarOf(price, shape) }));
 
+const EXTRA_CATALOG = [
+  ["AK-47 | Asiimov", 240, "rifle"],
+  ["AK-47 | Aquamarine Revenge", 180, "rifle"],
+  ["AK-47 | Elite Build", 18, "rifle"],
+  ["AK-47 | Fire Serpent", 700, "rifle"],
+  ["AK-47 | Fuel Injector", 220, "rifle"],
+  ["AK-47 | Gold Arabesque", 850, "rifle"],
+  ["AK-47 | Head Shot", 80, "rifle"],
+  ["AK-47 | Ice Coaled", 35, "rifle"],
+  ["AK-47 | Jaguar", 150, "rifle"],
+  ["AK-47 | Legion of Anubis", 95, "rifle"],
+  ["AK-47 | Nightwish", 260, "rifle"],
+  ["AK-47 | Orbit Mk01", 24, "rifle"],
+  ["AK-47 | Panthera onca", 420, "rifle"],
+  ["AK-47 | Point Disarray", 90, "rifle"],
+  ["AK-47 | Slate", 16, "rifle"],
+  ["AK-47 | The Empress", 280, "rifle"],
+  ["AK-47 | Wild Lotus", 1200, "rifle"],
+  ["M4A4 | Asiimov", 480, "rifle"],
+  ["M4A4 | Bullet Rain", 110, "rifle"],
+  ["M4A4 | Buzz Kill", 260, "rifle"],
+  ["M4A4 | Dragon King", 95, "rifle"],
+  ["M4A4 | Eye of Horus", 900, "rifle"],
+  ["M4A4 | In Living Color", 280, "rifle"],
+  ["M4A4 | Neo-Noir", 240, "rifle"],
+  ["M4A4 | Poseidon", 700, "rifle"],
+  ["M4A4 | Temukau", 220, "rifle"],
+  ["M4A4 | Royal Paladin", 240, "rifle"],
+  ["M4A1-S | Atomic Alloy", 180, "rifle"],
+  ["M4A1-S | Chantico's Fire", 260, "rifle"],
+  ["M4A1-S | Cyrex", 70, "rifle"],
+  ["M4A1-S | Golden Coil", 250, "rifle"],
+  ["M4A1-S | Hyper Beast", 240, "rifle"],
+  ["M4A1-S | Player Two", 280, "rifle"],
+  ["M4A1-S | Blue Phosphor", 900, "rifle"],
+  ["M4A1-S | Welcome to the Jungle", 1100, "rifle"],
+  ["AWP | Fever Dream", 55, "rifle"],
+  ["AWP | Gungnir", 1800, "rifle"],
+  ["AWP | Medusa", 1500, "rifle"],
+  ["AWP | Oni Taiji", 500, "rifle"],
+  ["AWP | Lightning Strike", 1200, "rifle"],
+  ["AWP | Mortis", 45, "rifle"],
+  ["AWP | The Prince", 1400, "rifle"],
+  ["AUG | Chameleon", 85, "rifle"],
+  ["AUG | Momentum", 80, "rifle"],
+  ["AUG | Syd Mead", 50, "rifle"],
+  ["SG 553 | Cyrex", 65, "rifle"],
+  ["SG 553 | Dragon Tech", 35, "rifle"],
+  ["FAMAS | Commemoration", 240, "rifle"],
+  ["FAMAS | Roll Cage", 280, "rifle"],
+  ["Galil AR | Chatterbox", 260, "rifle"],
+  ["Galil AR | Eco", 75, "rifle"],
+  ["Galil AR | Sugar Rush", 140, "rifle"],
+  ["Galil AR | Cerberus", 65, "rifle"],
+  ["SSG 08 | Blood in the Water", 260, "rifle"],
+  ["SSG 08 | Turbo Peek", 130, "rifle"],
+  ["SCAR-20 | Cyrex", 100, "rifle"],
+  ["SCAR-20 | Bloodsport", 120, "rifle"],
+  ["G3SG1 | Flux", 65, "rifle"],
+  ["Negev | Mjölnir", 850, "rifle"],
+  ["MAC-10 | Stalker", 220, "rifle"],
+  ["MAC-10 | Disco Tech", 45, "rifle"],
+  ["MAC-10 | Fade", 400, "rifle"],
+  ["MAC-10 | Heat", 55, "rifle"],
+  ["MAC-10 | Propaganda", 80, "rifle"],
+  ["MP9 | Starlight Protector", 110, "rifle"],
+  ["MP9 | Airlock", 220, "rifle"],
+  ["MP9 | Hydra", 130, "rifle"],
+  ["MP9 | Mount Fuji", 80, "rifle"],
+  ["MP7 | Nemesis", 120, "rifle"],
+  ["MP7 | Abyssal Apparition", 50, "rifle"],
+  ["P90 | Death by Kitty", 200, "rifle"],
+  ["P90 | Emerald Dragon", 450, "rifle"],
+  ["P90 | Trigon", 100, "rifle"],
+  ["PP-Bizon | Judgement of Anubis", 150, "rifle"],
+  ["Glock-18 | Fade", 1600, "pistol"],
+  ["Glock-18 | Water Elemental", 85, "pistol"],
+  ["Glock-18 | Bullet Queen", 160, "pistol"],
+  ["Glock-18 | Twilight Galaxy", 1100, "pistol"],
+  ["Glock-18 | Franklin", 40, "pistol"],
+  ["Glock-18 | Gamma Doppler", 1500, "pistol"],
+  ["USP-S | Cortex", 100, "pistol"],
+  ["USP-S | Orion", 500, "pistol"],
+  ["USP-S | Printstream", 500, "pistol"],
+  ["USP-S | The Traitor", 230, "pistol"],
+  ["USP-S | Ticket to Hell", 50, "pistol"],
+  ["Desert Eagle | Blaze", 1100, "pistol"],
+  ["Desert Eagle | Code Red", 300, "pistol"],
+  ["Desert Eagle | Mecha Industries", 140, "pistol"],
+  ["Desert Eagle | Ocean Drive", 240, "pistol"],
+  ["P250 | Asiimov", 100, "pistol"],
+  ["P250 | See Ya Later", 130, "pistol"],
+  ["P250 | Mehndi", 95, "pistol"],
+  ["P250 | Muertos", 35, "pistol"],
+  ["Five-SeveN | Monkey Business", 55, "pistol"],
+  ["Five-SeveN | Hyper Beast", 160, "pistol"],
+  ["Five-SeveN | Angry Mob", 70, "pistol"],
+  ["Five-SeveN | Fowl Play", 40, "pistol"],
+  ["Tec-9 | Fuel Injector", 95, "pistol"],
+  ["Tec-9 | Avalanche", 40, "pistol"],
+  ["CZ75-Auto | Victoria", 300, "pistol"],
+  ["CZ75-Auto | Xiangliu", 90, "pistol"],
+  ["CZ75-Auto | Tigris", 35, "pistol"],
+  ["Dual Berettas | Cobra Strike", 65, "pistol"],
+  ["R8 Revolver | Fade", 220, "pistol"],
+  ["R8 Revolver | Llama Cannon", 95, "pistol"],
+  ["★ Karambit | Fade", 1800, "knife"],
+  ["★ Karambit | Autotronic", 1000, "knife"],
+  ["★ Karambit | Lore", 1400, "knife"],
+  ["★ Karambit | Marble Fade", 1500, "knife"],
+  ["★ Butterfly Knife | Doppler", 3000, "knife"],
+  ["★ Butterfly Knife | Tiger Tooth", 2000, "knife"],
+  ["★ Butterfly Knife | Slaughter", 1800, "knife"],
+  ["★ Butterfly Knife | Marble Fade", 2300, "knife"],
+  ["★ M9 Bayonet | Doppler", 2400, "knife"],
+  ["★ M9 Bayonet | Fade", 2200, "knife"],
+  ["★ M9 Bayonet | Tiger Tooth", 1900, "knife"],
+  ["★ M9 Bayonet | Lore", 2500, "knife"],
+  ["★ M9 Bayonet | Crimson Web", 1300, "knife"],
+  ["★ Bayonet | Doppler", 1800, "knife"],
+  ["★ Bayonet | Fade", 1700, "knife"],
+  ["★ Bayonet | Tiger Tooth", 1300, "knife"],
+  ["★ Talon Knife | Fade", 1500, "knife"],
+  ["★ Talon Knife | Doppler", 1800, "knife"],
+  ["★ Stiletto Knife | Doppler", 1100, "knife"],
+  ["★ Stiletto Knife | Fade", 900, "knife"],
+  ["★ Stiletto Knife | Tiger Tooth", 1100, "knife"],
+  ["★ Skeleton Knife | Fade", 1500, "knife"],
+  ["★ Skeleton Knife | Slaughter", 1200, "knife"],
+  ["★ Skeleton Knife | Case Hardened", 1000, "knife"],
+  ["★ Nomad Knife | Fade", 900, "knife"],
+  ["★ Ursus Knife | Tiger Tooth", 900, "knife"],
+  ["★ Ursus Knife | Fade", 800, "knife"],
+  ["★ Navaja Knife | Doppler", 500, "knife"],
+  ["★ Huntsman Knife | Doppler", 1000, "knife"],
+  ["★ Huntsman Knife | Fade", 800, "knife"],
+  ["★ Gut Knife | Doppler", 550, "knife"],
+  ["★ Shadow Daggers | Doppler", 500, "knife"],
+  ["★ Bowie Knife | Marble Fade", 900, "knife"],
+  ["★ Driver Gloves | King Snake", 1100, "gloves"],
+  ["★ Driver Gloves | Crimson Weave", 800, "gloves"],
+  ["★ Driver Gloves | Imperial Plaid", 1000, "gloves"],
+  ["★ Sport Gloves | Pandora's Box", 3500, "gloves"],
+  ["★ Sport Gloves | Omega", 1800, "gloves"],
+  ["★ Specialist Gloves | Fade", 1300, "gloves"],
+  ["★ Specialist Gloves | Emerald Web", 800, "gloves"],
+  ["★ Moto Gloves | Spearmint", 1400, "gloves"],
+  ["★ Moto Gloves | Turtle", 600, "gloves"],
+  ["★ Hand Wraps | Cobalt Skulls", 900, "gloves"]
+].map(([name, price, shape]) => ({ name, price, shape, r: rarOf(price, shape) }));
+CATALOG.push(...EXTRA_CATALOG);
+
 const byName = n => CATALOG.find(i => i.name === n);
 const mkCase = (id, name, price, list, tint) => ({
   id, name, price, tint,
-  items: list.map(([n, w]) => ({ ...byName(n), w }))
+  items: list.map(([n, w]) => {
+    const item = byName(n);
+    if (!item) throw new Error(`Unknown skin "${n}" in case "${name}"`);
+    return { ...item, w };
+  })
 });
 
 const BASE_CASES = [
@@ -152,3 +330,14 @@ const BASE_CASES = [
     ['Karambit | Case Hardened', 0.001]
   ], '#ef4444')
 ];
+
+const extraSpecials = EXTRA_CATALOG.filter(i => i.shape === 'knife' || i.shape === 'gloves');
+BASE_CASES.forEach((c, caseIndex) => {
+  const priceBand = EXTRA_CATALOG.filter(i =>
+    i.shape !== 'knife' && i.shape !== 'gloves' &&
+    i.price >= c.price * 0.5 && i.price <= c.price * 2
+  );
+  const specialDrops = extraSpecials.filter((_, i) => i % BASE_CASES.length === caseIndex);
+  const items = new Map([...c.items, ...priceBand, ...specialDrops].map(i => [i.name, i]));
+  c.items = caseDrops(c.price, [...items.values()]);
+});

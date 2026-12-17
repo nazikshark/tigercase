@@ -54,7 +54,10 @@ function loadSkinImages(onReady) {
 
   const url = 'https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/skins.json';
   skinImgPromise = fetch(url)
-    .then(r => (r.ok ? r.json() : []))
+    .then(r => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    })
     .then(list => {
       if (Array.isArray(list)) {
         for (const row of list) {
@@ -68,8 +71,9 @@ function loadSkinImages(onReady) {
       skinImgLoaded = true;
       if (typeof onReady === 'function') onReady();
     })
-    .catch(() => {
+    .catch(error => {
       skinImgLoaded = true;
+      console.warn('Не удалось загрузить каталог изображений скинов:', error);
     });
 
   return skinImgPromise;
@@ -79,14 +83,16 @@ function itemVisual(item, color) {
   const fallbackSvg = art(item.shape, color);
   const imgUrl = findSkinImageUrl(item.name);
   if (!imgUrl) return fallbackSvg;
+  const fallbackUrl = `data:image/svg+xml,${encodeURIComponent(fallbackSvg)}`;
 
   return `
     <img
       class="skin-pic"
       src="${esc(imgUrl)}"
       alt="${esc(item.name)}"
+      data-fallback="${fallbackUrl}"
       loading="lazy"
       decoding="async"
-      onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'skin-svg-fb',innerHTML:${JSON.stringify(fallbackSvg)}}))"
+      onerror="this.onerror=null;this.src=this.dataset.fallback"
     >`;
 }
