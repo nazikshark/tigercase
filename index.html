@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tigercase — симулятор кейсов</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header>
+  <a class="logo" href="#cases" aria-label="Tigercase">
+    <svg viewBox="0 0 40 40" width="34" height="34">
+      <path d="M20 3l15 8v18l-15 8-15-8V11z" fill="#171410" stroke="#fbbf24" stroke-width="2.5"/>
+      <path d="M12 16l4-4 4 5 4-5 4 4-3 10-5 4-5-4z" fill="#f59e0b"/>
+      <path d="M16 19h2M22 19h2" stroke="#111" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+    <span>Tiger<i>case</i></span>
+  </a>
+  <nav id="nav">
+    <a href="#cases">Кейсы</a>
+    <a href="#upgrade">Апгрейдер</a>
+    <a href="#inv">Инвентарь <b id="invn"></b></a>
+  </nav>
+  <div class="bal" id="balbox" title="Баланс">
+    <span id="bal"></span>
+    <button id="plus" aria-label="Пополнить">+</button>
+  </div>
+</header>
+<main id="view"></main>
+<footer>Демо-симулятор Tigercase: всё виртуальное, реальных денег и выводов нет. <button class="link" id="reset">Сбросить демо-данные</button></footer>
+<div id="modals"></div>
+<div id="toast"></div>
+<script src="js/data.js"></script>
+<script src="js/store.js"></script>
+<script src="js/art.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
