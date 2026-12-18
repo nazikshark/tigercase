@@ -43,6 +43,20 @@ test('curated catalog has 500 unique base skins and real API variants', () => {
   assert.ok(catalogStats.stickers.every(item => item.image.startsWith('https://')));
 });
 
+test('new demo profiles start with 30 coins and saved profiles keep their balance', () => {
+  const loadStore = stored => {
+    const storeContext = vm.createContext({
+      localStorage: { getItem: () => stored, setItem: () => {} },
+      document: { getElementById: () => null }
+    });
+    vm.runInContext(fs.readFileSync(require.resolve('../js/store.js'), 'utf8'), storeContext);
+    return JSON.parse(vm.runInContext('JSON.stringify(S)', storeContext));
+  };
+
+  assert.equal(loadStore(null).bal, 30);
+  assert.equal(loadStore(JSON.stringify({ bal: 825, inv: [], custom: [], newInv: [] })).bal, 825);
+});
+
 test('ten themed New Year cases replace the old lineup and stay balanced', () => {
   assert.deepEqual(cases.map(c => c.name), [
     'Xmas', 'Frozen', 'Gingy', 'Grinch', 'Santa',

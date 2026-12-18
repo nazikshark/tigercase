@@ -1,6 +1,6 @@
 const KEY = 'tigercase.v1';
 const uid = () => Math.random().toString(36).slice(2, 10);
-const fresh = () => ({ bal: 1000, inv: [], custom: [], newInv: [] });
+const fresh = () => ({ bal: 30, inv: [], custom: [], newInv: [] });
 let S = (() => {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));

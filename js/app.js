@@ -62,14 +62,68 @@ function modal(html, opts = {}) {
   return m;
 }
 
+function confirmDialog(title, message, confirmText, onConfirm, confirmClass = 'btn bad') {
+  const m = modal(`
+    <div class="confirm-dialog">
+      <span class="confirm-mark" aria-hidden="true">!</span>
+      <h3>${esc(title)}</h3>
+      <p>${esc(message)}</p>
+      <div class="confirm-actions">
+        <button type="button" class="btn alt" id="confirmCancel">Отмена</button>
+        <button type="button" class="${confirmClass}" id="confirmAccept">${esc(confirmText)}</button>
+      </div>
+    </div>`,
+  { lockBg: true });
+
+  $('#confirmCancel', m).onclick = () => m.remove();
+  $('#confirmAccept', m).onclick = () => {
+    m.remove();
+    onConfirm();
+  };
+}
+
+const EXPENSIVE_ITEM_CONFIRMATION_THRESHOLD = 1000;
+function confirmExpensiveAction(items, action, confirmText, onConfirm) {
+  const expensiveItems = items.filter(item => item.price >= EXPENSIVE_ITEM_CONFIRMATION_THRESHOLD);
+  if (!expensiveItems.length) {
+    onConfirm();
+    return;
+  }
+  const count = expensiveItems.length;
+  confirmDialog(
+    `Подтвердите: ${action}`,
+    `Дорогих предметов: ${count}. Вы уверены, что хотите продолжить?`,
+    confirmText,
+    onConfirm
+  );
+}
+
 function wpick(a) {
   let r = Math.random() * a.reduce((s, x) => s + x.w, 0);
   for (const x of a) { if ((r -= x.w) < 0) return x; }
   return a[a.length - 1];
 }
 
-const card = (i, x = '', cls = '') =>
-  `<div class="it ${cls}" style="--c:${RAR[i.r].c}" title="${RAR[i.r].n}">${itemVisual(i, RAR[i.r].c)}<b>${esc(i.name)}</b>${coinPrice(i.price)}${x}</div>`;
+const WEAR_SHORT = {
+  'Factory New': 'FN',
+  'Minimal Wear': 'MW',
+  'Field-Tested': 'FT',
+  'Well-Worn': 'WW',
+  'Battle-Scarred': 'BS'
+};
+const card = (i, x = '', cls = '') => {
+  const wearLabel = WEAR_SHORT[i.wear];
+  const stattrakPrefix = /^(\s*★\s*)?StatTrak™\s*/;
+  const hasStatTrak = Boolean(i.stattrak || stattrakPrefix.test(i.name));
+  const itemName = hasStatTrak ? i.name.replace(stattrakPrefix, '$1') : i.name;
+  const wearSuffix = i.wear ? ` (${i.wear})` : '';
+  const name = wearLabel && itemName.endsWith(wearSuffix)
+    ? itemName.slice(0, -wearSuffix.length)
+    : itemName;
+  const badges = `${wearLabel ? `<em class="wear-tag">${wearLabel}</em>` : ''}${x}`;
+  const stattrakBadge = hasStatTrak ? '<em class="it-st-tag">ST</em>' : '';
+  return `<div class="it ${cls}" style="--c:${RAR[i.r].c}" title="${RAR[i.r].n}">${itemVisual(i, RAR[i.r].c)}${stattrakBadge}${badges ? `<div class="it-badges">${badges}</div>` : ''}<b>${esc(name)}</b>${coinPrice(i.price)}</div>`;
+};
 
 function sell(uids) {
   let t = 0;
@@ -80,6 +134,37 @@ function sell(uids) {
   return t;
 }
 
+function removeFromInventory(uids) {
+  const removed = new Set(uids);
+  S.inv = S.inv.filter(item => !removed.has(item.uid));
+  save();
+}
+
+function withdrawIcon() {
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m0 0L7 8m5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>`;
+}
+
+function inventoryActions(item) {
+  return `<div class="item-actions">
+    <button type="button" class="item-action" data-item-sell="${item.uid}" aria-label="Продать ${esc(item.name)}" title="Продать за монеты">${tigerCoinSvg('tc-mini')}</button>
+    <button type="button" class="item-action" data-item-withdraw="${item.uid}" aria-label="Вывести ${esc(item.name)} в Steam без выплаты" title="Steam — удалить без выплаты">${withdrawIcon()}</button>
+  </div>
+  <div class="item-action-confirm" data-action-confirm="sell" hidden>
+    <span>Точно продать?</span>
+    <div class="item-confirm-options">
+      <button type="button" class="btn sell" data-inventory-answer="yes" data-inventory-action="sell" data-inventory-uid="${item.uid}">Да</button>
+      <button type="button" class="btn alt" data-inventory-answer="no">Нет</button>
+    </div>
+  </div>
+  <div class="item-action-confirm" data-action-confirm="withdraw" hidden>
+    <span>Точно вывести?</span>
+    <div class="item-confirm-options">
+      <button type="button" class="btn sell" data-inventory-answer="yes" data-inventory-action="withdraw" data-inventory-uid="${item.uid}">Да</button>
+      <button type="button" class="btn alt" data-inventory-answer="no">Нет</button>
+    </div>
+  </div>`;
+}
+
 function findUpgradeTarget(fromPrice, targetPrice) {
   const candidates = allItems().filter(i => i.price > fromPrice);
   if (!candidates.length) return null;
@@ -87,7 +172,7 @@ function findUpgradeTarget(fromPrice, targetPrice) {
 }
 
 /* ---------- Кейсы (создание временно отключено) ---------- */
-const V = { case: null, qty: 1, noAnim: false };
+const V = { case: null, caseOpened: false, qty: 1, noAnim: false };
 
 function viewCases() {
   if (V.case) return casePage(V.case);
@@ -114,6 +199,7 @@ function viewCases() {
     </section>`;
   $$('.case').forEach(el => el.onclick = () => {
     V.case = cs.find(c => c.id === el.dataset.id);
+    V.caseOpened = false;
     render();
   });
 }
@@ -128,6 +214,14 @@ function buildStrip(el, c, win) {
   el.style.transform = 'translateX(0)';
   el.innerHTML = h;
   el.offsetWidth;
+}
+
+function rouletteOffset(strip, jitter = 0) {
+  const firstCard = strip.firstElementChild;
+  const cardWidth = firstCard.getBoundingClientRect().width;
+  const marginRight = parseFloat(getComputedStyle(firstCard).marginRight) || 0;
+  const viewportWidth = strip.parentElement.clientWidth;
+  return -(42 * (cardWidth + marginRight) + cardWidth / 2 - viewportWidth / 2 + jitter);
 }
 
 function casePage(c) {
@@ -147,6 +241,7 @@ function casePage(c) {
     .map(({ item, chance, weightedPrice }) => ({
       ...item,
       name: item.baseName || item.name,
+      wear: null,
       price: weightedPrice / chance,
       chance
     }));
@@ -155,7 +250,8 @@ function casePage(c) {
     ${winterCase ? '<div class="winter-case-banner"><span>❄</span><b>НОВОГОДНИЙ ЭКСКЛЮЗИВ</b><span>✦</span></div>' : ''}
     <button class="ghost" id="back">← К кейсам</button>
     <h2>${esc(c.name)}</h2>
-    <div class="rouls" id="rouls">
+    ${V.caseOpened ? '' : `<div class="case-preview" id="casePreview"><div class="case-preview-art">${caseArt(c.tint || '#f59e0b')}</div><span>Готов к открытию</span></div>`}
+    <div class="rouls ${V.qty > 2 ? 'multi-roulette' : ''}" id="rouls" ${V.caseOpened ? '' : 'hidden'}>
       ${Array.from({ length: V.qty }, (_, i) => `<div class="roul"><div class="ptr"></div><div class="strip" id="strip${i}"></div></div>`).join('')}
     </div>
     <div class="row c">
@@ -163,18 +259,22 @@ function casePage(c) {
         ${[1, 2, 3, 4, 5].map(q => `<button data-q="${q}" class="${V.qty === q ? 'on' : ''}">${q}</button>`).join('')}
       </div>
       <button class="btn big" id="open">Открыть ×${V.qty} за ${coinPrice(totalCost)}</button>
-      <button class="btn alt" id="skip" style="display:none">Пропустить анимацию</button>
-      <label class="chk"><input type="checkbox" id="noanim" ${V.noAnim ? 'checked' : ''} style="width:auto"> Без анимации</label>
+      <label class="chk"><input type="checkbox" id="noanim" ${V.noAnim ? 'checked' : ''}> Без анимации</label>
     </div>
     <h3>Содержимое и шансы</h3>
     <div class="grid case-items">
-      ${contents.map(i => card(i, `<em>${fmtPct(i.chance / tot * 100)}</em>`)).join('')}
+      ${contents.map(i => card(i, `<em class="chance-tag">${fmtPct(i.chance / tot * 100)}</em>`)).join('')}
     </div>
     </section>`;
 
   for (let i = 0; i < V.qty; i++) buildStrip($(`#strip${i}`), c);
 
-  $('#back').onclick = () => { if (busy) return; V.case = null; render(); };
+  $('#back').onclick = () => {
+    if (busy) return;
+    V.case = null;
+    V.caseOpened = false;
+    render();
+  };
   $('#noanim').onchange = e => { V.noAnim = e.target.checked; };
   $$('#qty button').forEach(b => b.onclick = () => {
     if (busy) return;
@@ -182,31 +282,52 @@ function casePage(c) {
     casePage(c);
   });
 
-  $('#open').onclick = async () => {
+  const openButton = $('#open');
+  const originalOpenMarkup = openButton.innerHTML;
+  const openCase = async () => {
     if (busy) return;
     const cost = c.price * V.qty;
     if (S.bal < cost) return toast('Недостаточно средств');
+    const fast = $('#noanim').checked;
+    const firstOpening = !V.caseOpened;
     busy = true;
     skipAnim = false;
+    if (!fast) {
+      openButton.textContent = 'Пропустить анимацию';
+      openButton.classList.add('alt');
+      openButton.onclick = () => { skipAnim = true; };
+    }
     S.bal -= cost;
     save();
     syncBalanceDisplay();
 
     const wins = Array.from({ length: V.qty }, () => wpick(c.items));
-    const fast = $('#noanim').checked;
+    if (firstOpening) {
+      V.caseOpened = true;
+      const preview = $('#casePreview');
+      if (preview && !fast) {
+        preview.classList.add('case-fly-back');
+        const flyEnd = Date.now() + 460;
+        while (Date.now() < flyEnd && !skipAnim) await sleep(25);
+      }
+      if (preview) preview.remove();
+      const roulettes = $('#rouls');
+      roulettes.hidden = false;
+      if (!fast && !skipAnim) {
+        roulettes.classList.add('roulette-enter');
+        const enterEnd = Date.now() + 220;
+        while (Date.now() < enterEnd && !skipAnim) await sleep(25);
+        roulettes.classList.remove('roulette-enter');
+      }
+    }
 
     if (!fast) {
-      $('#open').disabled = true;
-      $('#skip').style.display = 'inline-block';
-      $('#skip').onclick = () => { skipAnim = true; };
-
       const dur = 4.8;
       wins.forEach((w, idx) => {
         const s = $(`#strip${idx}`);
         buildStrip(s, c, w);
-        const vw = s.parentElement.clientWidth;
         s.style.transition = `transform ${dur}s cubic-bezier(.12,.6,.1,1)`;
-        s.style.transform = `translateX(${-(42 * 132 + 60 - vw / 2 + (Math.random() * 60 - 30))}px)`;
+        s.style.transform = `translateX(${rouletteOffset(s, Math.random() * 60 - 30)}px)`;
       });
 
       const end = Date.now() + dur * 1000 + 150;
@@ -216,13 +337,13 @@ function casePage(c) {
       if (skipAnim) {
         wins.forEach((w, idx) => {
           const s = $(`#strip${idx}`);
-          const vw = s.parentElement.clientWidth;
           s.style.transition = 'none';
-          s.style.transform = `translateX(${-(42 * 132 + 60 - vw / 2)}px)`;
+          s.style.transform = `translateX(${rouletteOffset(s)}px)`;
         });
       }
-      $('#skip').style.display = 'none';
-      $('#open').disabled = false;
+      openButton.innerHTML = originalOpenMarkup;
+      openButton.classList.remove('alt');
+      openButton.onclick = openCase;
     }
 
     const items = wins.map(w => mk(w));
@@ -230,6 +351,13 @@ function casePage(c) {
     markNewItems(items);
     save();
     busy = false;
+    V.caseOpened = false;
+    if (location.hash && location.hash !== '#cases') {
+      V.case = null;
+      render();
+    } else {
+      casePage(c);
+    }
 
     const sum = items.reduce((s, x) => s + x.price, 0);
     const m = modal(`
@@ -247,12 +375,18 @@ function casePage(c) {
       m.remove();
       location.hash = '#upgrade';
     };
-    $('#sl', m).onclick = () => {
-      sell(items.map(x => x.uid));
-      m.remove();
-      toast('Продано на ' + fmt(sum));
-    };
+    $('#sl', m).onclick = () => confirmExpensiveAction(
+      items,
+      'продажа выпавших предметов',
+      'Продать',
+      () => {
+        sell(items.map(x => x.uid));
+        m.remove();
+        toast('Продано на ' + fmt(sum));
+      }
+    );
   };
+  openButton.onclick = openCase;
 }
 
 /* ---------- Апгрейдер ---------- */
@@ -649,11 +783,21 @@ function viewInv() {
       <span class="inline-price">Предметов: ${S.inv.length}, стоимость ${coinPrice(tot)}</span>
       <button class="btn sell" id="ss" ${sel.size ? '' : 'disabled'}>Продать выбранные${sel.size ? ' ' + coinPrice(st) : ''}</button>
       <button class="btn sell" id="sa" ${S.inv.length ? '' : 'disabled'}>Продать всё</button>
+      <div class="bulk-action-confirm" id="saConfirm" hidden>
+        <span>Точно продать всё?</span>
+        <button type="button" class="btn sell" id="saYes">Да</button>
+        <button type="button" class="btn alt" id="saNo">Нет</button>
+      </div>
       <button class="btn" id="up" ${sel.size >= 1 ? '' : 'disabled'}>В апгрейдер (${sel.size})</button>
     </div><br>
     <div class="grid">
       ${S.inv.length
-        ? S.inv.slice().reverse().map(i => card(i, '', `pick ${sel.has(i.uid) ? 'sel' : ''}" data-u="${i.uid}`)).join('')
+        ? S.inv.slice().reverse().map(i => `
+            <div class="inventory-entry">
+              ${card(i, '', `pick ${sel.has(i.uid) ? 'sel' : ''}" data-u="${i.uid}`)}
+              ${inventoryActions(i)}
+            </div>
+          `).join('')
         : '<div class="empty">Пока пусто. Откройте кейс.</div>'}
     </div>`;
 
@@ -661,8 +805,86 @@ function viewInv() {
     sel.has(e.dataset.u) ? sel.delete(e.dataset.u) : sel.add(e.dataset.u);
     viewInv();
   });
-  $('#ss').onclick = () => { toast('Продано на ' + fmt(sell([...sel]))); sel.clear(); viewInv(); };
-  $('#sa').onclick = () => { if (confirm('Продать все предметы?')) { toast('Продано на ' + fmt(sell(S.inv.map(i => i.uid)))); sel.clear(); viewInv(); } };
+  $$('[data-item-sell]').forEach(button => button.onclick = event => {
+    event.stopPropagation();
+    const item = S.inv.find(i => i.uid === button.dataset.itemSell);
+    if (!item) return;
+    if (item.price >= EXPENSIVE_ITEM_CONFIRMATION_THRESHOLD) {
+      const entry = button.closest('.inventory-entry');
+      entry.querySelector('.item-actions').hidden = true;
+      entry.querySelector('[data-action-confirm="sell"]').hidden = false;
+      return;
+    }
+    toast('Продано на ' + fmt(sell([item.uid])));
+    sel.delete(item.uid);
+    viewInv();
+  });
+  $$('[data-inventory-answer="yes"]').forEach(button => button.onclick = event => {
+    event.stopPropagation();
+    const item = S.inv.find(i => i.uid === button.dataset.inventoryUid);
+    if (!item) return;
+    if (button.dataset.inventoryAction === 'sell') {
+      toast('Продано на ' + fmt(sell([item.uid])));
+    } else {
+      removeFromInventory([item.uid]);
+      toast('Предмет удалён без начисления монет');
+    }
+    sel.delete(item.uid);
+    viewInv();
+  });
+  $$('[data-inventory-answer="no"]').forEach(button => button.onclick = event => {
+    event.stopPropagation();
+    const entry = button.closest('.inventory-entry');
+    entry.querySelectorAll('.item-action-confirm').forEach(confirm => { confirm.hidden = true; });
+    entry.querySelector('.item-actions').hidden = false;
+  });
+  $$('[data-item-withdraw]').forEach(button => button.onclick = event => {
+    event.stopPropagation();
+    const item = S.inv.find(i => i.uid === button.dataset.itemWithdraw);
+    if (!item) return;
+    if (item.price >= EXPENSIVE_ITEM_CONFIRMATION_THRESHOLD) {
+      const entry = button.closest('.inventory-entry');
+      entry.querySelector('.item-actions').hidden = true;
+      entry.querySelector('[data-action-confirm="withdraw"]').hidden = false;
+      return;
+    }
+    removeFromInventory([item.uid]);
+    sel.delete(item.uid);
+    viewInv();
+    toast('Предмет удалён без начисления монет');
+  });
+  $('#ss').onclick = () => {
+    const items = S.inv.filter(i => sel.has(i.uid));
+    confirmExpensiveAction(items, 'продажа выбранных скинов', 'Продать', () => {
+      toast('Продано на ' + fmt(sell(items.map(i => i.uid))));
+      sel.clear();
+      viewInv();
+    });
+  };
+  let pendingSellAll = [];
+  const confirmSellAll = () => {
+    toast('Продано на ' + fmt(sell(pendingSellAll)));
+    pendingSellAll = [];
+    sel.clear();
+    viewInv();
+  };
+  $('#sa').onclick = () => {
+    const items = S.inv.slice();
+    if (items.some(item => item.price >= EXPENSIVE_ITEM_CONFIRMATION_THRESHOLD)) {
+      pendingSellAll = items.map(item => item.uid);
+      $('#sa').hidden = true;
+      $('#saConfirm').hidden = false;
+      return;
+    }
+    pendingSellAll = items.map(item => item.uid);
+    confirmSellAll();
+  };
+  $('#saYes').onclick = confirmSellAll;
+  $('#saNo').onclick = () => {
+    pendingSellAll = [];
+    $('#saConfirm').hidden = true;
+    $('#sa').hidden = false;
+  };
   $('#up').onclick = () => { U.uids = [...sel]; U.tgt = null; sel.clear(); location.hash = '#upgrade'; };
 }
 
@@ -709,84 +931,248 @@ function render() {
   syncBalanceDisplay();
   R[k]();
 }
-addEventListener('hashchange', () => { if (busy) return; V.case = null; render(); });
+addEventListener('hashchange', () => {
+  if (busy) return;
+  V.case = null;
+  V.caseOpened = false;
+  render();
+});
 
 let savedAddSlider = 0;
 
-function openAddBalanceModal() {
-  const m = modal(
-    `<h3 style="margin-top:0;display:flex;align-items:center;justify-content:center;gap:8px">${tigerCoinSvg('tc-coin')}<span>Добавить к балансу</span></h3>
-     <p style="color:var(--mu);font-size:13px;margin-top:0;display:flex;align-items:center;justify-content:center;gap:6px"><span>Текущий баланс:</span><b id="curBalLbl" style="color:var(--coin)">${coinPrice(S.bal)}</b></p>
-     <div class="presets" style="margin-bottom:10px">
-       <button type="button" data-add="1000">+ ${fmtNum(1000)}</button>
-       <button type="button" data-add="10000">+ ${fmtNum(10000)}</button>
-       <button type="button" data-add="50000">+ ${fmtNum(50000)}</button>
-       <button type="button" data-add="100000">+ ${fmtNum(100000)}</button>
-     </div>
-     <div class="up-slider" style="text-align:left;margin-bottom:10px">
-       <div class="up-slider-top"><span>Ползунок добавления</span><b id="nbSliderVal"><span class="inline-price">+ ${coinPrice(savedAddSlider)}</span></b></div>
-       <input id="nbRange" type="range" min="0" max="1000000" step="100" value="${savedAddSlider}">
-     </div>
-     <div class="row c"><button class="btn" id="ok">Добавить</button></div>`,
-    { lockBg: true }
-  );
-  const rng = $('#nbRange', m);
-  const sLbl = $('#nbSliderVal', m);
-  const curLbl = $('#curBalLbl', m);
+function openBalanceEditorModal() {
+  const selectedSkins = new Map();
+  const skins = CATALOG.filter(item => item.shape !== 'sticker');
+  const m = modal(`
+    <h3 class="editor-title">Редактор демо-баланса</h3>
+    <div class="editor-tabs" role="tablist" aria-label="Действия с балансом">
+      <button type="button" class="on" role="tab" aria-selected="true" data-editor-tab="balance">Добавить баланс</button>
+      <button type="button" role="tab" aria-selected="false" data-editor-tab="skin">Добавить скин</button>
+    </div>
+    <section class="editor-panel" data-editor-panel="balance">
+      <p class="balance-summary">Текущий баланс: <b id="curBalLbl">${coinPrice(S.bal)}</b></p>
+      <div class="presets amount-presets" aria-label="Быстро добавить баланс">
+        <button type="button" data-add="1000">+ ${fmtNum(1000)}</button>
+        <button type="button" data-add="10000">+ ${fmtNum(10000)}</button>
+        <button type="button" data-add="50000">+ ${fmtNum(50000)}</button>
+        <button type="button" data-add="100000">+ ${fmtNum(100000)}</button>
+        <button type="button" data-add="1000000">+1м</button>
+      </div>
+      <div class="up-slider balance-slider">
+        <div class="up-slider-top">
+          <span>Ползунок добавления</span>
+          <b id="nbSliderVal"><span class="inline-price">+ ${coinPrice(savedAddSlider)}</span></b>
+        </div>
+        <input id="nbRange" type="range" min="0" max="1000000" step="100" value="${savedAddSlider}">
+      </div>
+      <div class="row c"><button type="button" class="btn" id="applyBalance">Добавить</button></div>
+    </section>
+    <section class="editor-panel" data-editor-panel="skin" hidden>
+      <label class="field-label" for="skinSearch">Найти скин по названию</label>
+      <input id="skinSearch" type="search" autocomplete="off" placeholder="Например, AK-47 | Redline">
+      <label class="field-label" for="skinSort">Сортировка</label>
+      <select id="skinSort" aria-label="Сортировка скинов">
+        <option value="name">По названию</option>
+        <option value="price-asc">Сначала дешевле</option>
+        <option value="price-desc">Сначала дороже</option>
+      </select>
+      <div class="skin-options" id="skinOptions" role="listbox" aria-label="Скины из каталога"></div>
+      <div class="selected-skins" id="selectedSkins" aria-live="polite"></div>
+      <div class="row c"><button type="button" class="btn" id="addSelectedSkins" disabled>Добавить выбранные</button></div>
+    </section>`,
+  { lockBg: true });
 
-  const applyAdd = addVal => {
-    S.bal += addVal;
+  const currentBalance = $('#curBalLbl', m);
+  const range = $('#nbRange', m);
+  const rangeLabel = $('#nbSliderVal', m);
+  const applyAdd = amount => {
+    const updatedBalance = S.bal + amount;
+    if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(S.bal) ||
+        !Number.isFinite(updatedBalance) || updatedBalance > Number.MAX_SAFE_INTEGER) {
+      toast('Введите корректную сумму');
+      return;
+    }
+    S.bal = updatedBalance;
     save();
     syncBalanceDisplay();
-    curLbl.innerHTML = coinPrice(S.bal);
-    toast(`Добавлено +${fmt(addVal)}`);
+    currentBalance.innerHTML = coinPrice(S.bal);
+    toast(`Добавлено +${fmt(amount)}`);
     if ((location.hash.slice(1) || 'cases') === 'upgrade') render();
   };
 
-  $$('[data-add]', m).forEach(b => b.onclick = () => {
-    applyAdd(+b.dataset.add);
+  $$('[data-add]', m).forEach(button => button.onclick = () => {
+    applyAdd(+button.dataset.add);
   });
 
-  rng.oninput = () => {
-    savedAddSlider = +rng.value;
-    sLbl.innerHTML = `<span class="inline-price">+ ${coinPrice(savedAddSlider)}</span>`;
+  range.oninput = () => {
+    savedAddSlider = +range.value;
+    rangeLabel.innerHTML = `<span class="inline-price">+ ${coinPrice(savedAddSlider)}</span>`;
+  };
+  $('#applyBalance', m).onclick = () => {
+    if (+range.value <= 0) return toast('Выберите сумму ползунком');
+    applyAdd(+range.value);
   };
 
-  $('#ok', m).onclick = () => {
-    const addAmt = +rng.value;
-    savedAddSlider = addAmt;
-    if (addAmt <= 0) return toast('Выберите сумму ползунком');
-    applyAdd(addAmt);
+  const options = $('#skinOptions', m);
+  const selected = $('#selectedSkins', m);
+  const search = $('#skinSearch', m);
+  const sort = $('#skinSort', m);
+  const addSelected = $('#addSelectedSkins', m);
+
+  const renderSkinOptions = () => {
+    const query = search.value.trim().toLocaleLowerCase();
+    const matches = skins.filter(item => item.name.toLocaleLowerCase().includes(query));
+    if (sort.value === 'price-asc') {
+      matches.sort((a, b) => a.price - b.price || a.name.localeCompare(b.name));
+    } else if (sort.value === 'price-desc') {
+      matches.sort((a, b) => b.price - a.price || a.name.localeCompare(b.name));
+    } else {
+      matches.sort((a, b) => a.name.localeCompare(b.name));
+    }
+    const shown = matches.slice(0, 60);
+    options.innerHTML = shown.length
+      ? `${shown.map(item => `
+          <button type="button" role="option" aria-selected="${selectedSkins.has(item.name)}"
+            class="skin-option ${selectedSkins.has(item.name) ? 'selected' : ''}"
+            data-skin-name="${esc(item.name)}"><span class="skin-option-name">${esc(item.name)}</span>${coinPrice(item.price)}</button>
+        `).join('')}${matches.length > shown.length ? '<p class="search-hint">Показаны первые 60 результатов — уточните поиск.</p>' : ''}`
+      : '<p class="search-hint">Подходящих скинов не найдено.</p>';
+  };
+
+  const renderSelectedSkins = () => {
+    selected.innerHTML = selectedSkins.size
+      ? `<p class="selected-skins-title">Выбрано: ${selectedSkins.size}</p>
+        ${[...selectedSkins.values()].map(item => `
+          <div class="selected-skin">
+            <span class="selected-skin-name">${esc(item.name)}</span>
+            ${coinPrice(item.price)}
+            <button type="button" data-remove-skin="${esc(item.name)}" aria-label="Убрать ${esc(item.name)}">×</button>
+          </div>
+        `).join('')}`
+      : '<p class="search-hint">Выберите один или несколько скинов.</p>';
+    addSelected.disabled = selectedSkins.size === 0;
+  };
+
+  options.onclick = event => {
+    const button = event.target.closest('[data-skin-name]');
+    if (!button) return;
+    const item = skins.find(skin => skin.name === button.dataset.skinName);
+    if (!item) return;
+    selectedSkins.has(item.name)
+      ? selectedSkins.delete(item.name)
+      : selectedSkins.set(item.name, item);
+    renderSkinOptions();
+    renderSelectedSkins();
+  };
+  selected.onclick = event => {
+    const button = event.target.closest('[data-remove-skin]');
+    if (!button) return;
+    selectedSkins.delete(button.dataset.removeSkin);
+    renderSkinOptions();
+    renderSelectedSkins();
+  };
+  search.oninput = renderSkinOptions;
+  sort.onchange = renderSkinOptions;
+  renderSkinOptions();
+  renderSelectedSkins();
+
+  $$('[data-editor-tab]', m).forEach(tab => tab.onclick = () => {
+    const activeTab = tab.dataset.editorTab;
+    $$('[data-editor-tab]', m).forEach(candidate => {
+      const active = candidate === tab;
+      candidate.classList.toggle('on', active);
+      candidate.setAttribute('aria-selected', String(active));
+    });
+    $$('[data-editor-panel]', m).forEach(panel => {
+      panel.hidden = panel.dataset.editorPanel !== activeTab;
+    });
+  });
+
+  addSelected.onclick = () => {
+    if (!selectedSkins.size) return;
+    const items = [...selectedSkins.values()].map(mk);
+    S.inv.push(...items);
+    markNewItems(items);
+    save();
+    m.remove();
+    toast(`Добавлено скинов: ${items.length}`);
+    render();
+  };
+}
+
+function openPromoCodeModal() {
+  const m = modal(`
+    <h3 class="editor-title">Промокод</h3>
+    <p class="modal-copy">Введи промокод, чтобы получить демо-монеты.</p>
+    <label class="field-label" for="promoCode">Код</label>
+    <input id="promoCode" type="text" autocomplete="off" placeholder="Введите промокод">
+    <div class="row c"><button type="button" class="btn" id="applyPromo">Активировать</button></div>`);
+  const input = $('#promoCode', m);
+  const activate = () => {
+    if (input.value.trim().toLocaleUpperCase() !== 'TIGERDROP') {
+      toast('Промокод не найден');
+      return;
+    }
+    if (!Number.isFinite(S.bal + 100) || S.bal + 100 > Number.MAX_SAFE_INTEGER) {
+      toast('Баланс достиг максимального значения');
+      return;
+    }
+    S.bal += 100;
+    save();
+    syncBalanceDisplay();
+    input.value = '';
+    toast('Промокод активирован: +100 монет');
+    if ((location.hash.slice(1) || 'cases') === 'upgrade') render();
+  };
+  $('#applyPromo', m).onclick = activate;
+  input.onkeydown = event => {
+    if (event.key === 'Enter') activate();
+  };
+}
+
+let balanceClickCount = 0;
+let balanceClickStartedAt = 0;
+const BALANCE_SECRET_CLICK_WINDOW = 2000;
+if ($('#bal')) {
+  $('#bal').onclick = () => {
+    const now = Date.now();
+    if (!balanceClickStartedAt || now - balanceClickStartedAt > BALANCE_SECRET_CLICK_WINDOW) {
+      balanceClickCount = 0;
+      balanceClickStartedAt = now;
+    }
+    balanceClickCount++;
+    if (balanceClickCount >= 10) {
+      balanceClickCount = 0;
+      balanceClickStartedAt = 0;
+      openBalanceEditorModal();
+    }
   };
 }
 
 if ($('#plus')) {
-  $('#plus').onclick = e => {
-    e.stopPropagation();
-    openAddBalanceModal();
-  };
-}
-
-if ($('#balbox')) {
-  $('#balbox').onclick = e => {
-    if (e.target.closest('#plus')) return;
-    openAddBalanceModal();
+  $('#plus').onclick = event => {
+    event.stopPropagation();
+    openPromoCodeModal();
   };
 }
 
 if ($('#reset')) {
-  $('#reset').onclick = () => {
-    if (confirm('Сбросить баланс, инвентарь и свои кейсы?')) {
+  $('#reset').onclick = () => confirmDialog(
+    'Сбросить демо-данные?',
+    'Баланс, инвентарь и пользовательские кейсы будут удалены.',
+    'Сбросить',
+    () => {
       S = fresh();
       savedAddSlider = 0;
       sel.clear();
       U.uids = []; U.addBal = 0; U.tgt = null;
       V.case = null;
+      V.caseOpened = false;
       save();
       render();
       toast('Демо-данные сброшены');
     }
-  };
+  );
 }
 render();
 if (typeof loadSkinImages === 'function') {
