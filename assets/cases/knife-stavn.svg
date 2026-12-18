@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <path d="M80 10 143 37v38c0 34-24 57-63 75-39-18-63-41-63-75V37z" fill="#17151a" stroke="#a72e38" stroke-width="8"/>
+  <path d="M80 20 133 43v31c0 27-19 47-53 64-34-17-53-37-53-64V43z" fill="#29252d" stroke="#ddd6d2" stroke-width="3"/>
+  <path d="m52 112 27-58 29 58-29-15z" fill="#a72e38"/>
+  <text x="80" y="91" fill="#fff" font-family="Arial,sans-serif" font-size="27" font-weight="900" text-anchor="middle">stavn</text>
+</svg>

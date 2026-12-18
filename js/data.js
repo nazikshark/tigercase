@@ -76,28 +76,37 @@ function weightsForAverage(items, target) {
   return weights.map(w => w / total);
 }
 
-function caseDrops(casePrice, items) {
+function caseDrops(casePrice, items, options = {}) {
   const special = items.filter(i => i.shape === 'knife' || i.shape === 'gloves');
   const stickers = items.filter(i => i.shape === 'sticker');
   const standard = items.filter(i => i.shape !== 'knife' && i.shape !== 'gloves' && i.shape !== 'sticker');
+  const specialChance = special.length ? (options.specialChance ?? CASE_SPECIAL_CHANCE) : 0;
+  const stickerChance = stickers.length ? (options.stickerChance ?? CASE_STICKER_CHANCE) : 0;
+  if (specialChance < 0 || stickerChance < 0 || specialChance + stickerChance >= 1) {
+    throw new RangeError('Некорректные шансы специальных предметов кейса');
+  }
   const specialRaw = special.map(i => 1 / Math.sqrt(i.price));
   const specialTotal = specialRaw.reduce((sum, w) => sum + w, 0);
-  const specialAverage = special.reduce((sum, i, idx) => sum + i.price * specialRaw[idx], 0) / specialTotal;
+  const specialAverage = special.length
+    ? special.reduce((sum, i, idx) => sum + i.price * specialRaw[idx], 0) / specialTotal
+    : 0;
   const stickerRaw = stickers.map(i => 1 / Math.sqrt(i.price));
   const stickerTotal = stickerRaw.reduce((sum, w) => sum + w, 0);
-  const stickerAverage = stickers.reduce((sum, i, idx) => sum + i.price * stickerRaw[idx], 0) / stickerTotal;
-  const standardChance = 1 - CASE_SPECIAL_CHANCE - CASE_STICKER_CHANCE;
+  const stickerAverage = stickers.length
+    ? stickers.reduce((sum, i, idx) => sum + i.price * stickerRaw[idx], 0) / stickerTotal
+    : 0;
+  const standardChance = 1 - specialChance - stickerChance;
   const standardTarget = (
     casePrice * CASE_RETURN_RATE
-    - CASE_SPECIAL_CHANCE * specialAverage
-    - CASE_STICKER_CHANCE * stickerAverage
+    - specialChance * specialAverage
+    - stickerChance * stickerAverage
   ) / standardChance;
   const standardWeights = weightsForAverage(standard, standardTarget);
 
   return [
     ...standard.map((item, i) => ({ ...item, w: standardWeights[i] * standardChance })),
-    ...special.map((item, i) => ({ ...item, w: specialRaw[i] / specialTotal * CASE_SPECIAL_CHANCE })),
-    ...stickers.map((item, i) => ({ ...item, w: stickerRaw[i] / stickerTotal * CASE_STICKER_CHANCE }))
+    ...special.map((item, i) => ({ ...item, w: specialRaw[i] / specialTotal * specialChance })),
+    ...stickers.map((item, i) => ({ ...item, w: stickerRaw[i] / stickerTotal * stickerChance }))
   ];
 }
 
@@ -141,10 +150,10 @@ const BASE_CATALOG = [
   ['AWP | Asiimov', 300, 'rifle'],
   ['AK-47 | Bloodsport', 320, 'rifle'],
   ['M4A1-S | Printstream', 350, 'rifle'],
-  ['Navaja Knife | Ultraviolet', 380, 'knife'],
+  ['★ Navaja Knife | Ultraviolet', 380, 'knife'],
   ['AWP | Neo-Noir', 420, 'rifle'],
   ['AK-47 | Vulcan', 470, 'rifle'],
-  ['Falchion Knife | Ultraviolet', 620, 'knife'],
+  ['★ Falchion Knife | Ultraviolet', 620, 'knife'],
   ['AWP | Containment Breach', 700, 'rifle'],
   ['Sport Gloves | Vice', 700, 'gloves'],
   ['Bayonet | Autotronic', 800, 'knife'],
@@ -314,8 +323,40 @@ const EXTRA_CATALOG = [
   ["★ Hand Wraps | Cobalt Skulls", 900, "gloves"]
 ].map(([name, price, shape]) => ({ name, price, shape, r: rarOf(price, shape) }));
 
+const ULTRAVIOLET_SKIN_DEFS = [
+  ['★ Bowie Knife | Ultraviolet', 700, 'knife'],
+  ['★ Butterfly Knife | Ultraviolet', 3600, 'knife'],
+  ['★ Flip Knife | Ultraviolet', 800, 'knife'],
+  ['★ Gut Knife | Ultraviolet', 400, 'knife'],
+  ['★ Huntsman Knife | Ultraviolet', 900, 'knife'],
+  ['★ Karambit | Ultraviolet', 3500, 'knife'],
+  ['★ M9 Bayonet | Ultraviolet', 2400, 'knife'],
+  ['★ Nomad Knife | Ultraviolet', 1200, 'knife'],
+  ['★ Paracord Knife | Ultraviolet', 600, 'knife'],
+  ['★ Shadow Daggers | Ultraviolet', 350, 'knife'],
+  ['★ Skeleton Knife | Ultraviolet', 1800, 'knife'],
+  ['★ Stiletto Knife | Ultraviolet', 1000, 'knife'],
+  ['★ Survival Knife | Ultraviolet', 550, 'knife'],
+  ['★ Talon Knife | Ultraviolet', 2100, 'knife'],
+  ['★ Ursus Knife | Ultraviolet', 750, 'knife'],
+  ['MAC-10 | Ultraviolet', 20, 'rifle'],
+  ['SG 553 | Ultraviolet', 30, 'rifle']
+].map(([name, price, shape]) => ({ name, price, shape, r: rarOf(price, shape) }));
+
+const KNIFE_CASE_SKIN_DEFS = [
+  ['★ Survival Knife | Slaughter', 1100, 'knife'],
+  ['★ Shadow Daggers | Doppler Phase 3', 650, 'knife'],
+  ['★ Paracord Knife | Marble Fade', 1300, 'knife'],
+  ['★ Shadow Daggers | Gamma Doppler Phase 3', 1200, 'knife'],
+  ['★ Survival Knife | Case Hardened', 900, 'knife'],
+  ['★ Paracord Knife | Tiger Tooth', 1200, 'knife'],
+  ['★ Navaja Knife | Case Hardened', 550, 'knife']
+].map(([name, price, shape]) => ({ name, price, shape, r: rarOf(price, shape) }));
+
 BASE_CATALOG.push(
   ...EXTRA_CATALOG,
+  ...ULTRAVIOLET_SKIN_DEFS,
+  ...KNIFE_CASE_SKIN_DEFS,
   ...API_EXTRA_CATALOG.map(([name, price, shape]) => ({ name, price, shape, r: rarOf(price, shape) }))
 );
 
@@ -355,7 +396,7 @@ const skinVariants = base => {
       price,
       wear,
       stattrak,
-      imageName: meta ? meta.apiName : base.name,
+      imageName: meta ? meta.imageName || meta.apiName : base.name,
       minFloat: meta ? meta.minFloat : undefined,
       maxFloat: meta ? meta.maxFloat : undefined,
       r: rarOf(price, base.shape)
@@ -382,6 +423,11 @@ for (const item of CATALOG) {
   variants.push(item);
   VARIANTS_BY_BASE.set(item.baseName, variants);
 }
+const ULTRAVIOLET_BASE_NAMES = new Set(
+  BASE_CATALOG
+    .filter(item => item.name.endsWith(' | Ultraviolet'))
+    .map(item => skinKey(item.name))
+);
 
 const NEW_YEAR_CASE_DEFS = [
   { id: 'xmas', name: 'Xmas', price: 39, tint: '#e64a4a', themes: ['red', 'green', 'christmas', 'holiday', 'candy', 'fire', 'redline', 'scarlet', 'ruby', 'howling'] },
@@ -395,6 +441,21 @@ const NEW_YEAR_CASE_DEFS = [
   { id: 'caviar', name: 'Caviar', price: 29999, tint: '#b8a25a', themes: ['black', 'dark', 'noir', 'gold', 'obsidian', 'midnight', 'charcoal', 'dragon', 'howl', 'onyx'] },
   { id: 'champagne', name: 'Champagne', price: 54999, tint: '#fbbf24', themes: ['gold', 'golden', 'champagne', 'pearl', 'white', 'ivory', 'luxe', 'royal', 'dragon', 'howl'] }
 ];
+const ULTRAVIOLET_CASE_DEF = {
+  id: 'ultraviolet',
+  name: 'Ultraviolet',
+  price: 79,
+  tint: '#a855f7',
+  buttonText: '#ffffff',
+  specialChance: 0.026
+};
+const KNIFE_CASE_DEF = {
+  id: 'knife',
+  name: 'Ножевой',
+  price: 39,
+  tint: '#d39b55',
+  buttonText: '#17120c'
+};
 
 const themeScore = (name, themes) => {
   const tokens = name.toLocaleLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -481,9 +542,81 @@ function winterCaseItems(def) {
   ].map(item => [item.name, item])).values()];
 }
 
-const BASE_CASES = NEW_YEAR_CASE_DEFS.map(def => ({
-  ...def,
-  season: 'winter',
-  exclusive: true,
-  items: caseDrops(def.price, winterCaseItems(def))
-}));
+function ultravioletCaseItems() {
+  const items = CATALOG.filter(item => ULTRAVIOLET_BASE_NAMES.has(skinKey(item.baseName)));
+  const familyCount = new Set(items.map(item => skinKey(item.baseName))).size;
+  if (familyCount !== 20) {
+    throw new RangeError(`Коллекция Ultraviolet должна содержать 20 семейств, найдено ${familyCount}`);
+  }
+  return items;
+}
+
+const KNIFE_CASE_RARE_DROPS = [
+  { baseName: '★ Gut Knife | Fade', stattrak: false, wear: 'Factory New', w: 0.000001 },
+  { baseName: '★ Survival Knife | Slaughter', stattrak: false, wear: 'Field-Tested', w: 0.000002 },
+  { baseName: '★ Shadow Daggers | Doppler Phase 3', stattrak: false, wear: 'Factory New', w: 0.000001 },
+  { baseName: '★ Ursus Knife | Tiger Tooth', stattrak: false, wear: 'Factory New', w: 0.000001 },
+  { baseName: '★ Paracord Knife | Marble Fade', stattrak: false, wear: 'Factory New', w: 0.000001 },
+  { baseName: '★ Shadow Daggers | Gamma Doppler Phase 3', stattrak: true, wear: 'Factory New', w: 0.000001 },
+  { baseName: '★ Survival Knife | Case Hardened', stattrak: true, wear: 'Factory New', w: 0.000001 },
+  { baseName: '★ Paracord Knife | Tiger Tooth', stattrak: true, wear: 'Factory New', w: 0.000001 },
+  { baseName: '★ Navaja Knife | Case Hardened', stattrak: true, wear: 'Factory New', w: 0.000001 }
+];
+
+function knifeCaseItems() {
+  const rareDrops = KNIFE_CASE_RARE_DROPS.map(drop => {
+    const item = CATALOG.find(candidate =>
+      candidate.shape === 'knife' &&
+      candidate.baseName === drop.baseName &&
+      candidate.stattrak === drop.stattrak &&
+      candidate.wear === drop.wear
+    );
+    if (!item) {
+      throw new RangeError(`Не найден предмет для кейса "${KNIFE_CASE_DEF.name}": ${drop.baseName}`);
+    }
+    return { ...item, w: drop.w };
+  });
+  const sticker = {
+    name: 'Sticker | stavn',
+    baseName: 'Sticker | stavn',
+    image: 'assets/cases/knife-stavn.svg',
+    price: 36.74,
+    shape: 'sticker',
+    stattrak: false,
+    wear: null,
+    r: 'epic',
+    w: 0.99999
+  };
+  const items = [...rareDrops, sticker];
+  const totalChance = items.reduce((sum, item) => sum + item.w, 0);
+  if (Math.abs(totalChance - 1) > 1e-12) {
+    throw new RangeError(`Некорректная сумма шансов кейса "${KNIFE_CASE_DEF.name}"`);
+  }
+  return items;
+}
+
+const BASE_CASES = [
+  ...NEW_YEAR_CASE_DEFS.map(def => ({
+    ...def,
+    season: 'winter',
+    exclusive: true,
+    items: caseDrops(def.price, winterCaseItems(def))
+  })),
+  {
+    ...ULTRAVIOLET_CASE_DEF,
+    season: 'ultraviolet',
+    exclusive: false,
+    themes: ['ultraviolet', 'violet', 'purple'],
+    items: caseDrops(
+      ULTRAVIOLET_CASE_DEF.price,
+      ultravioletCaseItems(),
+      { specialChance: ULTRAVIOLET_CASE_DEF.specialChance, stickerChance: 0 }
+    )
+  },
+  {
+    ...KNIFE_CASE_DEF,
+    season: 'knife',
+    exclusive: false,
+    items: knifeCaseItems()
+  }
+];

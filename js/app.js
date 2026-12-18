@@ -2,7 +2,7 @@ const $ = (s, e = document) => e.querySelector(s);
 const $$ = (s, e = document) => [...e.querySelectorAll(s)];
 const fmtNum = n => (Math.round(n * 100) / 100).toLocaleString('ru-RU');
 const fmt = n => fmtNum(n);
-const fmtPct = p => p < 0.01 ? p.toFixed(4) + '%' : p < 1 ? p.toFixed(3) + '%' : p.toFixed(2) + '%';
+const fmtPct = p => p < 0.01 ? p.toFixed(4) + '%' : p < 1 ? p.toFixed(3) + '%' : p > 99.99 && p < 100 ? p.toFixed(3) + '%' : p.toFixed(2) + '%';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const view = () => $('#view');
 let busy = false;
@@ -173,61 +173,102 @@ function findUpgradeTarget(fromPrice, targetPrice) {
 
 /* ---------- Кейсы (создание временно отключено) ---------- */
 const V = { case: null, caseOpened: false, qty: 1, noAnim: false };
+const CASE_IMAGES = Object.freeze({
+  xmas: 'assets/cases/xmas.png',
+  frozen: 'assets/cases/frozen.png',
+  gingy: 'assets/cases/gingy.png',
+  grinch: 'assets/cases/grinch.png',
+  santa: 'assets/cases/santa.png',
+  lights: 'assets/cases/lights.png',
+  snowflake: 'assets/cases/snowflake.png',
+  gift: 'assets/cases/gift.png',
+  caviar: 'assets/cases/caviar.png',
+  champagne: 'assets/cases/champagne.png',
+  ultraviolet: 'assets/cases/ultraviolet.png',
+  knife: 'assets/cases/knife.png'
+});
+const caseArtwork = c => {
+  const image = CASE_IMAGES[c.id];
+  return image
+    ? `<img src="${image}" alt="" aria-hidden="true" loading="lazy" decoding="async">`
+    : caseArt(c.tint || '#f59e0b');
+};
 
 function viewCases() {
   if (V.case) return casePage(V.case);
-  const cs = BASE_CASES;
+  const winterCases = BASE_CASES.filter(c => c.exclusive && c.season === 'winter');
+  const mainCases = BASE_CASES.filter(c => !c.exclusive);
+  const caseCards = (cases, exclusive = false) => cases.map(c => `
+    <div class="it case ${exclusive ? 'exclusive-case' : 'main-case'} pick" data-id="${c.id}" style="--c:${c.tint}">
+      ${exclusive ? '<span class="exclusive-badge">LIMITED</span>' : ''}
+      <div class="exclusive-art">${caseArtwork(c)}</div>
+      <div class="exclusive-info">
+        <b>${esc(c.name)}</b>
+        ${coinPrice(c.price)}
+      </div>
+    </div>
+  `).join('');
   view().innerHTML = `
-    <section class="exclusive-section">
+    ${winterCases.length ? `<section class="exclusive-section">
       <div class="exclusive-heading">
         <div class="exclusive-kicker">❄ NEW YEAR SPECIAL ❄</div>
         <h2>НОВОГОДНИЙ ЭКСКЛЮЗИВ</h2>
         <p>Десять праздничных кейсов — от уютного Xmas до роскошного Champagne.</p>
       </div>
       <div class="grid big exclusive-grid">
-      ${cs.map(c => `
-        <div class="it case exclusive-case pick" data-id="${c.id}" style="--c:${c.tint}">
-          <span class="exclusive-badge">LIMITED</span>
-          <div class="exclusive-art">${caseArt(c.tint)}</div>
-          <div class="exclusive-info">
-            <b>${esc(c.name)}</b>
-            ${coinPrice(c.price)}
-          </div>
-        </div>
-      `).join('')}
+        ${caseCards(winterCases, true)}
       </div>
-    </section>`;
+    </section>` : ''}
+    ${mainCases.length ? `<section class="main-case-section">
+      <h2 class="main-case-heading">ОСНОВНЫЕ КЕЙСЫ</h2>
+      <div class="grid big exclusive-grid">${caseCards(mainCases)}</div>
+    </section>` : ''}`;
   $$('.case').forEach(el => el.onclick = () => {
-    V.case = cs.find(c => c.id === el.dataset.id);
+    V.case = BASE_CASES.find(c => c.id === el.dataset.id);
     V.caseOpened = false;
     render();
   });
 }
 
 function buildStrip(el, c, win) {
-  let h = '';
-  for (let k = 0; k < 50; k++) {
-    const i = k === 42 && win ? win : wpick(c.items);
-    h += card(i.r ? i : { ...i, r: rarOf(i.price, i.shape) });
+  const items = Array.from({ length: 50 }, () => wpick(c.items));
+  if (c.id === 'knife') {
+    const previewKnives = c.items.filter(item =>
+      item.shape === 'knife' && item.name !== win?.name
+    );
+    [4, 8, 12, 16, 20, 24, 28, 32, 36].forEach((slot, index) => {
+      if (previewKnives[index]) items[slot] = previewKnives[index];
+    });
   }
+  if (win) items[42] = win;
+  const h = items.map(item => card(item.r ? item : { ...item, r: rarOf(item.price, item.shape) })).join('');
   el.style.transition = 'none';
   el.style.transform = 'translateX(0)';
   el.innerHTML = h;
   el.offsetWidth;
 }
 
-function rouletteOffset(strip, jitter = 0) {
+function rouletteOffset(strip, jitter = 0, targetIndex = 42) {
   const firstCard = strip.firstElementChild;
   const cardWidth = firstCard.getBoundingClientRect().width;
   const marginRight = parseFloat(getComputedStyle(firstCard).marginRight) || 0;
   const viewportWidth = strip.parentElement.clientWidth;
-  return -(42 * (cardWidth + marginRight) + cardWidth / 2 - viewportWidth / 2 + jitter);
+  return -(targetIndex * (cardWidth + marginRight) + cardWidth / 2 - viewportWidth / 2 + jitter);
 }
 
 function casePage(c) {
   const tot = c.items.reduce((s, i) => s + i.w, 0);
   const totalCost = c.price * V.qty;
   const winterCase = c.season === 'winter';
+  const ultravioletCase = c.season === 'ultraviolet';
+  const knifeCase = c.season === 'knife';
+  const pageClass = winterCase
+    ? 'winter-case-page'
+    : ultravioletCase
+      ? 'ultraviolet-case-page'
+      : knifeCase
+        ? 'knife-case-page'
+        : 'case-page';
   const groupedItems = new Map();
   for (const item of c.items) {
     const key = item.baseName || item.name;
@@ -245,12 +286,16 @@ function casePage(c) {
       price: weightedPrice / chance,
       chance
     }));
+  const topThreeNames = new Set(
+    c.items.slice().sort((a, b) => b.price - a.price).slice(0, 3).map(item => item.name)
+  );
   view().innerHTML = `
-    <section class="${winterCase ? 'winter-case-page' : 'case-page'}" style="--case-accent:${c.tint || '#f59e0b'};--case-button-text:${c.buttonText || '#15110c'}">
+    <section class="${pageClass}" style="--case-accent:${c.tint || '#f59e0b'};--case-button-text:${c.buttonText || '#15110c'}">
     ${winterCase ? '<div class="winter-case-banner"><span>❄</span><b>НОВОГОДНИЙ ЭКСКЛЮЗИВ</b><span>✦</span></div>' : ''}
+    ${ultravioletCase ? '<div class="ultraviolet-case-banner"><span>✦</span><b>ULTRAVIOLET COLLECTION · 20 SKINS</b><span>✦</span></div>' : ''}
     <button class="ghost" id="back">← К кейсам</button>
     <h2>${esc(c.name)}</h2>
-    ${V.caseOpened ? '' : `<div class="case-preview" id="casePreview"><div class="case-preview-art">${caseArt(c.tint || '#f59e0b')}</div><span>Готов к открытию</span></div>`}
+    ${V.caseOpened ? '' : `<div class="case-preview" id="casePreview"><div class="case-preview-art">${caseArtwork(c)}</div><span>Готов к открытию</span></div>`}
     <div class="rouls ${V.qty > 2 ? 'multi-roulette' : ''}" id="rouls" ${V.caseOpened ? '' : 'hidden'}>
       ${Array.from({ length: V.qty }, (_, i) => `<div class="roul"><div class="ptr"></div><div class="strip" id="strip${i}"></div></div>`).join('')}
     </div>
@@ -302,6 +347,7 @@ function casePage(c) {
     syncBalanceDisplay();
 
     const wins = Array.from({ length: V.qty }, () => wpick(c.items));
+    const jackpotWins = wins.map(item => topThreeNames.has(item.name));
     if (firstOpening) {
       V.caseOpened = true;
       const preview = $('#casePreview');
@@ -327,7 +373,9 @@ function casePage(c) {
         const s = $(`#strip${idx}`);
         buildStrip(s, c, w);
         s.style.transition = `transform ${dur}s cubic-bezier(.12,.6,.1,1)`;
-        s.style.transform = `translateX(${rouletteOffset(s, Math.random() * 60 - 30)}px)`;
+        const targetIndex = jackpotWins[idx] ? 43 : 42;
+        const jitter = jackpotWins[idx] ? 0 : Math.random() * 60 - 30;
+        s.style.transform = `translateX(${rouletteOffset(s, jitter, targetIndex)}px)`;
       });
 
       const end = Date.now() + dur * 1000 + 150;
@@ -340,6 +388,35 @@ function casePage(c) {
           s.style.transition = 'none';
           s.style.transform = `translateX(${rouletteOffset(s)}px)`;
         });
+      } else if (jackpotWins.some(Boolean)) {
+        jackpotWins.forEach((isJackpot, idx) => {
+          if (!isJackpot) return;
+          const strip = $(`#strip${idx}`);
+          strip.parentElement.classList.add('jackpot-charge');
+        });
+        const glowEnd = Date.now() + 2000;
+        while (Date.now() < glowEnd && !skipAnim) {
+          await sleep(50);
+        }
+        jackpotWins.forEach((isJackpot, idx) => {
+          if (!isJackpot) return;
+          const strip = $(`#strip${idx}`);
+          strip.style.transition = skipAnim
+            ? 'none'
+            : 'transform 500ms cubic-bezier(.2,.8,.2,1)';
+          strip.style.transform = `translateX(${rouletteOffset(strip)}px)`;
+        });
+        const settleEnd = Date.now() + 500;
+        while (Date.now() < settleEnd && !skipAnim) {
+          await sleep(25);
+        }
+        jackpotWins.forEach((isJackpot, idx) => {
+          if (!isJackpot) return;
+          const strip = $(`#strip${idx}`);
+          strip.style.transition = 'none';
+          strip.parentElement.classList.remove('jackpot-charge');
+        });
+        if (!skipAnim) await sleep(350);
       }
       openButton.innerHTML = originalOpenMarkup;
       openButton.classList.remove('alt');
@@ -926,6 +1003,8 @@ function render() {
   syncBalanceDisplay();
   const k = (location.hash.slice(1) in R) ? location.hash.slice(1) : 'cases';
   document.body.classList.toggle('winter-theme', V.case?.season === 'winter');
+  document.body.classList.toggle('ultraviolet-theme', V.case?.season === 'ultraviolet');
+  document.body.classList.toggle('knife-theme', V.case?.season === 'knife');
   $$('#nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + k));
   save();
   syncBalanceDisplay();
