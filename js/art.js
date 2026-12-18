@@ -2,7 +2,8 @@ const P = {
   pistol: '<path d="M14 20h60v11H54l-4 18H35l3-18H14z"/><rect x="20" y="23" width="40" height="3" fill="#fff" opacity=".35"/>',
   rifle:  '<path d="M4 27h22l6-6h42v8h18v6H60l-4 7h-9l2-7H27l-7 9H9z"/><rect x="34" y="23" width="36" height="3" fill="#fff" opacity=".35"/>',
   knife:  '<path d="M12 48L64 8c9 6 15 15 20 26L30 54z"/><path d="M16 47L64 11" stroke="#fff" opacity=".45" stroke-width="2" fill="none"/><rect x="6" y="44" width="24" height="9" rx="3" transform="rotate(-32 18 48)" fill="#000" opacity=".5"/>',
-  gloves: '<path d="M30 54V32l-7-11 5-3 7 9V10h5v17l3-17h5l-1 18 5-13 5 2-6 21 5 4-3 12z"/>'
+  gloves: '<path d="M30 54V32l-7-11 5-3 7 9V10h5v17l3-17h5l-1 18 5-13 5 2-6 21 5 4-3 12z"/>',
+  sticker: '<path d="M50 3 61 23 83 24 68 40 73 59 50 48 27 59 32 40 17 24 39 23z"/>'
 };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const art = (shape, c) => `<svg viewBox="0 0 100 62" fill="${c}" aria-hidden="true">${P[shape] || P.rifle}</svg>`;
@@ -81,7 +82,7 @@ function loadSkinImages(onReady) {
 
 function itemVisual(item, color) {
   const fallbackSvg = art(item.shape, color);
-  const imgUrl = findSkinImageUrl(item.name);
+  const imgUrl = item.image || findSkinImageUrl(item.imageName || item.baseName || item.name);
   if (!imgUrl) return fallbackSvg;
   const fallbackUrl = `data:image/svg+xml,${encodeURIComponent(fallbackSvg)}`;
 

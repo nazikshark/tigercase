@@ -11,18 +11,52 @@ const rarOf = (p, s) => s === 'knife' ? 'knife' : p < 10 ? 'common' : p < 40 ? '
 
 const CASE_RETURN_RATE = 0.8;
 const CASE_SPECIAL_CHANCE = 0.0026;
+const CASE_STICKER_CHANCE = 0.05;
 
 function weightsForAverage(items, target) {
-  const min = Math.min(...items.map(i => i.price));
-  const max = Math.max(...items.map(i => i.price));
-  if (!items.length || target <= min || target >= max) {
-    throw new RangeError('Целевая выплата должна быть между ценами предметов');
+  if (!items.length) {
+    throw new RangeError('Нельзя сбалансировать пустой список предметов');
+  }
+
+  const maxWeight = Math.max(0.1, 1 / items.length);
+  const extremeAverage = descending => {
+    let remaining = 1;
+    let total = 0;
+    for (const item of items.slice().sort((a, b) =>
+      descending ? b.price - a.price : a.price - b.price
+    )) {
+      const weight = Math.min(maxWeight, remaining);
+      total += item.price * weight;
+      remaining -= weight;
+      if (remaining <= 1e-12) break;
+    }
+    return total;
+  };
+  const minAverage = extremeAverage(false);
+  const maxAverage = extremeAverage(true);
+  if (target < minAverage || target > maxAverage) {
+    throw new RangeError(
+      `Целевая выплата ${target.toFixed(2)} вне сбалансированного диапазона ` +
+      `${minAverage.toFixed(2)}–${maxAverage.toFixed(2)}`
+    );
   }
 
   const weightsAt = exponent => {
     const logs = items.map(i => -exponent * Math.log(i.price));
     const maxLog = Math.max(...logs);
-    return logs.map(x => Math.exp(Math.max(-700, x - maxLog)));
+    const raw = logs.map(x => Math.exp(Math.max(-700, x - maxLog)));
+    let low = 0;
+    let high = 1;
+    while (raw.reduce((sum, weight) => sum + Math.min(maxWeight, high * weight), 0) < 1) {
+      high *= 2;
+    }
+    for (let i = 0; i < 80; i++) {
+      const mid = (low + high) / 2;
+      const total = raw.reduce((sum, weight) => sum + Math.min(maxWeight, mid * weight), 0);
+      if (total < 1) low = mid;
+      else high = mid;
+    }
+    return raw.map(weight => Math.min(maxWeight, high * weight));
   };
   const averageAt = exponent => {
     const weights = weightsAt(exponent);
@@ -44,16 +78,26 @@ function weightsForAverage(items, target) {
 
 function caseDrops(casePrice, items) {
   const special = items.filter(i => i.shape === 'knife' || i.shape === 'gloves');
-  const standard = items.filter(i => i.shape !== 'knife' && i.shape !== 'gloves');
+  const stickers = items.filter(i => i.shape === 'sticker');
+  const standard = items.filter(i => i.shape !== 'knife' && i.shape !== 'gloves' && i.shape !== 'sticker');
   const specialRaw = special.map(i => 1 / Math.sqrt(i.price));
   const specialTotal = specialRaw.reduce((sum, w) => sum + w, 0);
   const specialAverage = special.reduce((sum, i, idx) => sum + i.price * specialRaw[idx], 0) / specialTotal;
-  const standardTarget = (casePrice * CASE_RETURN_RATE - CASE_SPECIAL_CHANCE * specialAverage) / (1 - CASE_SPECIAL_CHANCE);
+  const stickerRaw = stickers.map(i => 1 / Math.sqrt(i.price));
+  const stickerTotal = stickerRaw.reduce((sum, w) => sum + w, 0);
+  const stickerAverage = stickers.reduce((sum, i, idx) => sum + i.price * stickerRaw[idx], 0) / stickerTotal;
+  const standardChance = 1 - CASE_SPECIAL_CHANCE - CASE_STICKER_CHANCE;
+  const standardTarget = (
+    casePrice * CASE_RETURN_RATE
+    - CASE_SPECIAL_CHANCE * specialAverage
+    - CASE_STICKER_CHANCE * stickerAverage
+  ) / standardChance;
   const standardWeights = weightsForAverage(standard, standardTarget);
 
   return [
-    ...standard.map((item, i) => ({ ...item, w: standardWeights[i] * (1 - CASE_SPECIAL_CHANCE) })),
-    ...special.map((item, i) => ({ ...item, w: specialRaw[i] / specialTotal * CASE_SPECIAL_CHANCE }))
+    ...standard.map((item, i) => ({ ...item, w: standardWeights[i] * standardChance })),
+    ...special.map((item, i) => ({ ...item, w: specialRaw[i] / specialTotal * CASE_SPECIAL_CHANCE })),
+    ...stickers.map((item, i) => ({ ...item, w: stickerRaw[i] / stickerTotal * CASE_STICKER_CHANCE }))
   ];
 }
 
@@ -63,7 +107,7 @@ function greenChanceForStep(step) {
   return Math.max(0.15, base / Math.pow(1.65, Math.max(0, step)));
 }
 
-const CATALOG = [
+const BASE_CATALOG = [
   ['P250 | Sand Dune', 3, 'pistol'],
   ['USP-S | Torque', 4, 'pistol'],
   ['MP9 | Bioleak', 5, 'rifle'],
@@ -269,75 +313,177 @@ const EXTRA_CATALOG = [
   ["★ Moto Gloves | Turtle", 600, "gloves"],
   ["★ Hand Wraps | Cobalt Skulls", 900, "gloves"]
 ].map(([name, price, shape]) => ({ name, price, shape, r: rarOf(price, shape) }));
-CATALOG.push(...EXTRA_CATALOG);
 
-const byName = n => CATALOG.find(i => i.name === n);
-const mkCase = (id, name, price, list, tint) => ({
-  id, name, price, tint,
-  items: list.map(([n, w]) => {
-    const item = byName(n);
-    if (!item) throw new Error(`Unknown skin "${n}" in case "${name}"`);
-    return { ...item, w };
-  })
-});
+BASE_CATALOG.push(
+  ...EXTRA_CATALOG,
+  ...API_EXTRA_CATALOG.map(([name, price, shape]) => ({ name, price, shape, r: rarOf(price, shape) }))
+);
 
-const BASE_CASES = [
-  mkCase('kilowatt', 'Kilowatt Case', 25, [
-    ['P250 | Sand Dune', 30], ['USP-S | Torque', 24], ['MP9 | Bioleak', 19],
-    ['Five-SeveN | Scumbria', 12], ['Nova | Koi', 8], ['AK-47 | Redline', 4.5],
-    ['M4A1-S | Nightmare', 2], ['AWP | Wildfire', 0.5]
-  ], '#4aa3ff'),
-  mkCase('recoil', 'Recoil Case', 60, [
-    ['Tec-9 | Isaac', 30], ['MAC-10 | Neon Rider', 24], ['P90 | Asiimov', 18],
-    ['MP7 | Bloodsport', 11], ['SG 553 | Integrale', 8], ['AK-47 | Frontside Misty', 5],
-    ['AWP | Asiimov', 2.2], ['Bayonet | Autotronic', 0.8]
-  ], '#d946ef'),
-  mkCase('fracture', 'Fracture Case', 150, [
-    ['MP9 | Goo', 26], ['Glock-18 | Vogue', 22], ['USP-S | Neo-Noir', 18],
-    ['M4A4 | Desolate Space', 12], ['AK-47 | Neon Revolution', 8], ['AWP | Neo-Noir', 5],
-    ['Navaja Knife | Ultraviolet', 3.2], ['Falchion Knife | Ultraviolet', 2],
-    ['Gut Knife | Gamma Doppler', 1.2], ['Bowie Knife | Doppler', 0.45], ['Ursus Knife | Doppler', 0.2]
-  ], '#7c3aed'),
-  mkCase('dreams', 'Dreams & Nightmares Case', 400, [
-    ['Desert Eagle | Kumicho Dragon', 34], ['SSG 08 | Dragonfire', 26], ['AK-47 | Bloodsport', 17],
-    ['AWP | Containment Breach', 9], ['Sport Gloves | Vice', 6.5], ['Huntsman Knife | Crimson Web', 3.5],
-    ['Kukri Knife | Fade', 2.5], ['Talon Knife | Tiger Tooth', 1.499],
-    ['Karambit | Case Hardened', 0.001]
-  ], '#fbbf24'),
-  mkCase('revolution', 'Revolution Case', 95, [
-    ['Galil AR | Stone Cold', 28], ['FAMAS | Mecha Industries', 23], ['UMP-45 | Primal Saber', 18],
-    ['M4A1-S | Decimator', 13], ['AUG | Akihabara Accept', 8.5], ['AWP | Atheris', 4.5],
-    ['M4A4 | Emperor', 2.5], ['USP-S | Kill Confirmed', 0.5]
-  ], '#06b6d4'),
-  mkCase('riptide', 'Operation Riptide Case', 240, [
-    ['Desert Eagle | Printstream', 28], ['AK-47 | Neon Revolution', 23], ['M4A4 | Emperor', 18],
-    ['AWP | Wildfire', 13], ['USP-S | Kill Confirmed', 8.5], ['AK-47 | Bloodsport', 5],
-    ['M4A1-S | Printstream', 2.8], ['Shadow Daggers | Fade', 1.7]
-  ], '#ec4899'),
-  mkCase('clutch', 'Clutch Case', 1200, [
-    ['M4A1-S | Printstream', 26], ['AWP | Neo-Noir', 22], ['AK-47 | Vulcan', 17],
-    ['Sport Gloves | Vice', 12], ['Bayonet | Autotronic', 8.5], ['Gut Knife | Gamma Doppler', 5.5],
-    ['Huntsman Knife | Crimson Web', 3.5], ['Kukri Knife | Fade', 2.2],
-    ['Shadow Daggers | Fade', 1.8], ['Specialist Gloves | Crimson Kimono', 1.1],
-    ['Talon Knife | Tiger Tooth', 0.4]
-  ], '#f97316'),
-  mkCase('bravo', 'Operation Bravo Case', 8500, [
-    ['AK-47 | Vulcan', 26], ['Sport Gloves | Vice', 22], ['Bayonet | Autotronic', 17],
-    ['Bowie Knife | Doppler', 12], ['Ursus Knife | Doppler', 8.5],
-    ['Specialist Gloves | Crimson Kimono', 6], ['Talon Knife | Tiger Tooth', 4],
-    ['Karambit | Doppler', 2.5], ['M4A4 | Howl', 1.2],
-    ['AWP | Dragon Lore', 0.5], ['Butterfly Knife | Fade', 0.299],
-    ['Karambit | Case Hardened', 0.001]
-  ], '#ef4444')
+const skinKey = name => String(name).toLowerCase().replace(/^★\s*/, '').replace(/\s+/g, ' ').trim();
+const API_SKIN_META_BY_KEY = new Map(
+  [...API_SKIN_META].map(([apiName, meta]) => [skinKey(apiName), { ...meta, apiName }])
+);
+const emperorMeta = API_SKIN_META_BY_KEY.get(skinKey('M4A4 | The Emperor'));
+if (emperorMeta) API_SKIN_META_BY_KEY.set(skinKey('M4A4 | Emperor'), emperorMeta);
+const dragonKingMeta = API_SKIN_META_BY_KEY.get(skinKey('M4A4 | 龍王 (Dragon King)'));
+if (dragonKingMeta) API_SKIN_META_BY_KEY.set(skinKey('M4A4 | Dragon King'), dragonKingMeta);
+
+const wearPriceMultiplier = {
+  'Factory New': 1.5,
+  'Minimal Wear': 1.15,
+  'Field-Tested': 0.85,
+  'Well-Worn': 0.65,
+  'Battle-Scarred': 0.5
+};
+const skinVariants = base => {
+  const meta = API_SKIN_META_BY_KEY.get(skinKey(base.name));
+  const wears = meta && meta.wears.length ? meta.wears : [null];
+  const stattrakOptions = meta && meta.stattrak ? [false, true] : [false];
+  return wears.flatMap(wear => stattrakOptions.map(stattrak => {
+    const multiplier = (wear ? wearPriceMultiplier[wear] : 1) * (stattrak ? 1.65 : 1);
+    const price = Math.round(base.price * multiplier * 100) / 100;
+    const stattrakName = stattrak
+      ? base.shape === 'knife' || base.name.startsWith('★ ')
+        ? `★ StatTrak™ ${base.name.replace(/^★\s*/, '')}`
+        : `StatTrak™ ${base.name}`
+      : base.name;
+    return {
+      ...base,
+      name: `${stattrakName}${wear ? ` (${wear})` : ''}`,
+      baseName: base.name,
+      basePrice: base.price,
+      price,
+      wear,
+      stattrak,
+      imageName: meta ? meta.apiName : base.name,
+      minFloat: meta ? meta.minFloat : undefined,
+      maxFloat: meta ? meta.maxFloat : undefined,
+      r: rarOf(price, base.shape)
+    };
+  }));
+};
+
+const BASE_SKIN_COUNT = BASE_CATALOG.length;
+const CATALOG = [
+  ...BASE_CATALOG.flatMap(skinVariants),
+  ...STICKER_CATALOG.map(item => ({
+    ...item,
+    baseName: item.name,
+    shape: 'sticker',
+    stattrak: false,
+    wear: null,
+    r: rarOf(item.price, 'sticker')
+  }))
+];
+const VARIANTS_BY_BASE = new Map();
+for (const item of CATALOG) {
+  if (item.shape === 'sticker') continue;
+  const variants = VARIANTS_BY_BASE.get(item.baseName) || [];
+  variants.push(item);
+  VARIANTS_BY_BASE.set(item.baseName, variants);
+}
+
+const NEW_YEAR_CASE_DEFS = [
+  { id: 'xmas', name: 'Xmas', price: 39, tint: '#e64a4a', themes: ['red', 'green', 'christmas', 'holiday', 'candy', 'fire', 'redline', 'scarlet', 'ruby', 'howling'] },
+  { id: 'frozen', name: 'Frozen', price: 99, tint: '#60a5fa', themes: ['blue', 'ice', 'frost', 'snow', 'winter', 'arctic', 'glacier', 'cobalt', 'ocean', 'crystal'] },
+  { id: 'gingy', name: 'Gingy', price: 299, tint: '#d97706', themes: ['orange', 'amber', 'copper', 'brown', 'ginger', 'fire', 'magma', 'rust', 'sand', 'honey'] },
+  { id: 'grinch', name: 'Grinch', price: 699, tint: '#65a30d', themes: ['green', 'emerald', 'lime', 'forest', 'jungle', 'toxic', 'monster', 'hydra', 'moss', 'nature'] },
+  { id: 'santa', name: 'Santa', price: 699, tint: '#dc2626', buttonText: '#ffffff', themes: ['red', 'crimson', 'scarlet', 'gold', 'ruby', 'fire', 'candy', 'santa', 'slaughter', 'blood'] },
+  { id: 'lights', name: 'Christmas lights', price: 1499, tint: '#22c55e', themes: ['neon', 'light', 'prism', 'disco', 'spectrum', 'fade', 'bright', 'starlight', 'vaporwave', 'cyrex'] },
+  { id: 'snowflake', name: 'Snowflake', price: 1799, tint: '#38bdf8', themes: ['ice', 'snow', 'blue', 'frost', 'winter', 'arctic', 'crystal', 'glacier', 'cobalt', 'sapphire', 'poseidon', 'phosphor', 'medusa', 'steel', 'gamma', 'water', 'aquamarine', 'azure', 'prism'] },
+  { id: 'gift', name: 'Gift', price: 2499, tint: '#eab308', themes: ['gold', 'golden', 'crown', 'treasure', 'gift', 'royal', 'imperial', 'arabesque', 'ornament', 'ribbon'] },
+  { id: 'caviar', name: 'Caviar', price: 29999, tint: '#b8a25a', themes: ['black', 'dark', 'noir', 'gold', 'obsidian', 'midnight', 'charcoal', 'dragon', 'howl', 'onyx'] },
+  { id: 'champagne', name: 'Champagne', price: 54999, tint: '#fbbf24', themes: ['gold', 'golden', 'champagne', 'pearl', 'white', 'ivory', 'luxe', 'royal', 'dragon', 'howl'] }
 ];
 
-const extraSpecials = EXTRA_CATALOG.filter(i => i.shape === 'knife' || i.shape === 'gloves');
-BASE_CASES.forEach((c, caseIndex) => {
-  const priceBand = EXTRA_CATALOG.filter(i =>
-    i.shape !== 'knife' && i.shape !== 'gloves' &&
-    i.price >= c.price * 0.5 && i.price <= c.price * 2
+const themeScore = (name, themes) => {
+  const tokens = name.toLocaleLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return themes.reduce((score, theme) => score + (
+    tokens.some(token => token === theme || token.startsWith(theme)) ? 1 : 0
+  ), 0);
+};
+const isSpecialItem = item => item.shape === 'knife' || item.shape === 'gloves';
+const isStandardItem = item => !isSpecialItem(item) && item.shape !== 'sticker';
+
+function winterCaseItems(def) {
+  const minPrice = Math.max(1, def.price * 0.05);
+  const maxPrice = def.price * 10;
+  const stickerMin = Math.max(5, def.price * 0.1);
+  const stickerMax = def.price * 2;
+  const stickers = CATALOG.filter(item =>
+    item.shape === 'sticker' && item.price >= stickerMin && item.price <= stickerMax
   );
-  const specialDrops = extraSpecials.filter((_, i) => i % BASE_CASES.length === caseIndex);
-  const items = new Map([...c.items, ...priceBand, ...specialDrops].map(i => [i.name, i]));
-  c.items = caseDrops(c.price, [...items.values()]);
-});
+  const specialCandidates = CATALOG.filter(item =>
+    isSpecialItem(item) && item.price >= minPrice && item.price <= maxPrice
+  );
+  const specialFamilies = [...new Set(specialCandidates.map(item => item.baseName))]
+    .map(baseName => ({
+      baseName,
+      score: themeScore(baseName, def.themes),
+      price: BASE_CATALOG.find(item => item.name === baseName).price
+    }))
+    .sort((a, b) => b.score - a.score || Math.abs(Math.log(a.price / def.price)) - Math.abs(Math.log(b.price / def.price)))
+    .slice(0, 8);
+  const specialNames = new Set(specialFamilies.map(item => item.baseName));
+  const specials = specialCandidates.filter(item => specialNames.has(item.baseName));
+
+  const standardCandidates = CATALOG.filter(isStandardItem);
+  const themedFamilies = BASE_CATALOG
+    .filter(item => isStandardItem(item))
+    .map(item => ({
+      name: item.name,
+      price: item.price,
+      score: themeScore(item.name, def.themes)
+    }))
+    .filter(item => item.score > 0)
+    .sort((a, b) => b.score - a.score || Math.abs(Math.log(a.price / def.price)) - Math.abs(Math.log(b.price / def.price)))
+    .slice(0, 24);
+  const themedNames = new Set(themedFamilies.map(item => item.name));
+  const themedStandards = standardCandidates.filter(item =>
+    themedNames.has(item.baseName) && item.price >= minPrice && item.price <= maxPrice
+  );
+
+  const specialRaw = specials.map(item => 1 / Math.sqrt(item.price));
+  const specialTotal = specialRaw.reduce((sum, weight) => sum + weight, 0);
+  const specialAverage = specials.reduce((sum, item, index) => sum + item.price * specialRaw[index], 0) / specialTotal;
+  const stickerRaw = stickers.map(item => 1 / Math.sqrt(item.price));
+  const stickerTotal = stickerRaw.reduce((sum, weight) => sum + weight, 0);
+  const stickerAverage = stickers.reduce((sum, item, index) => sum + item.price * stickerRaw[index], 0) / stickerTotal;
+  const standardChance = 1 - CASE_SPECIAL_CHANCE - CASE_STICKER_CHANCE;
+  const standardTarget = (
+    def.price * CASE_RETURN_RATE
+    - CASE_SPECIAL_CHANCE * specialAverage
+    - CASE_STICKER_CHANCE * stickerAverage
+  ) / standardChance;
+
+  const lowerAnchorFrom = items => items.reduce((best, item) =>
+    item.price <= standardTarget * 0.8 && (!best || item.price > best.price) ? item : best, null
+  ) || items.reduce((best, item) =>
+    item.price < standardTarget && (!best || item.price > best.price) ? item : best, null
+  );
+  const upperAnchorFrom = items => items.reduce((best, item) =>
+    item.price >= standardTarget * 1.2 && (!best || item.price < best.price) ? item : best, null
+  ) || items.reduce((best, item) =>
+    item.price > standardTarget && (!best || item.price < best.price) ? item : best, null
+  );
+  const lowerAnchor = lowerAnchorFrom(themedStandards) || lowerAnchorFrom(standardCandidates);
+  const upperAnchor = upperAnchorFrom(themedStandards) || upperAnchorFrom(standardCandidates);
+  if (!specials.length || !stickers.length || !lowerAnchor || !upperAnchor) {
+    throw new RangeError(`Не удалось сбалансировать новогодний кейс "${def.name}"`);
+  }
+
+  return [...new Map([
+    ...themedStandards,
+    lowerAnchor,
+    upperAnchor,
+    ...specials,
+    ...stickers
+  ].map(item => [item.name, item])).values()];
+}
+
+const BASE_CASES = NEW_YEAR_CASE_DEFS.map(def => ({
+  ...def,
+  season: 'winter',
+  exclusive: true,
+  items: caseDrops(def.price, winterCaseItems(def))
+}));

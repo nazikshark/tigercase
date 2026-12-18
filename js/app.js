@@ -91,17 +91,27 @@ const V = { case: null, qty: 1, noAnim: false };
 
 function viewCases() {
   if (V.case) return casePage(V.case);
-  const cs = allCases();
+  const cs = BASE_CASES;
   view().innerHTML = `
-    <div class="grid big">
+    <section class="exclusive-section">
+      <div class="exclusive-heading">
+        <div class="exclusive-kicker">❄ NEW YEAR SPECIAL ❄</div>
+        <h2>НОВОГОДНИЙ ЭКСКЛЮЗИВ</h2>
+        <p>Десять праздничных кейсов — от уютного Xmas до роскошного Champagne.</p>
+      </div>
+      <div class="grid big exclusive-grid">
       ${cs.map(c => `
-        <div class="it case pick" data-id="${c.id}" style="--c:${c.tint || '#f59e0b'}">
-          ${caseArt(c.tint || '#f59e0b')}
-          <b>${esc(c.name)}</b>
-          ${coinPrice(c.price)}
+        <div class="it case exclusive-case pick" data-id="${c.id}" style="--c:${c.tint}">
+          <span class="exclusive-badge">LIMITED</span>
+          <div class="exclusive-art">${caseArt(c.tint)}</div>
+          <div class="exclusive-info">
+            <b>${esc(c.name)}</b>
+            ${coinPrice(c.price)}
+          </div>
         </div>
       `).join('')}
-    </div>`;
+      </div>
+    </section>`;
   $$('.case').forEach(el => el.onclick = () => {
     V.case = cs.find(c => c.id === el.dataset.id);
     render();
@@ -123,7 +133,26 @@ function buildStrip(el, c, win) {
 function casePage(c) {
   const tot = c.items.reduce((s, i) => s + i.w, 0);
   const totalCost = c.price * V.qty;
+  const winterCase = c.season === 'winter';
+  const groupedItems = new Map();
+  for (const item of c.items) {
+    const key = item.baseName || item.name;
+    const group = groupedItems.get(key) || { item, chance: 0, weightedPrice: 0 };
+    group.chance += item.w;
+    group.weightedPrice += item.price * item.w;
+    groupedItems.set(key, group);
+  }
+  const contents = [...groupedItems.values()]
+    .sort((a, b) => b.weightedPrice / b.chance - a.weightedPrice / a.chance)
+    .map(({ item, chance, weightedPrice }) => ({
+      ...item,
+      name: item.baseName || item.name,
+      price: weightedPrice / chance,
+      chance
+    }));
   view().innerHTML = `
+    <section class="${winterCase ? 'winter-case-page' : 'case-page'}" style="--case-accent:${c.tint || '#f59e0b'};--case-button-text:${c.buttonText || '#15110c'}">
+    ${winterCase ? '<div class="winter-case-banner"><span>❄</span><b>НОВОГОДНИЙ ЭКСКЛЮЗИВ</b><span>✦</span></div>' : ''}
     <button class="ghost" id="back">← К кейсам</button>
     <h2>${esc(c.name)}</h2>
     <div class="rouls" id="rouls">
@@ -139,8 +168,9 @@ function casePage(c) {
     </div>
     <h3>Содержимое и шансы</h3>
     <div class="grid case-items">
-      ${c.items.slice().sort((a, b) => b.price - a.price).map(i => card(i, `<em>${fmtPct(i.w / tot * 100)}</em>`)).join('')}
-    </div>`;
+      ${contents.map(i => card(i, `<em>${fmtPct(i.chance / tot * 100)}</em>`)).join('')}
+    </div>
+    </section>`;
 
   for (let i = 0; i < V.qty; i++) buildStrip($(`#strip${i}`), c);
 
@@ -197,6 +227,7 @@ function casePage(c) {
 
     const items = wins.map(w => mk(w));
     items.forEach(it => S.inv.push(it));
+    markNewItems(items);
     save();
     busy = false;
 
@@ -225,7 +256,13 @@ function casePage(c) {
 }
 
 /* ---------- Апгрейдер ---------- */
-const U = { uids: [], addBal: 0, tgt: null, sortDir: 'asc', search: '' };
+const UPGRADE_MAX_CHANCE = 75;
+const MAX_YELLOW_CHANCE = UPGRADE_MAX_CHANCE - greenChanceForStep(0);
+const UPGRADE_TARGET_PAGE_SIZE = 160;
+const U = {
+  uids: [], addBal: 0, tgt: null, sortDir: 'asc', invSortDir: 'desc',
+  search: '', targetLimit: UPGRADE_TARGET_PAGE_SIZE
+};
 
 function cleanUids() {
   U.uids = U.uids.filter(id => S.inv.some(i => i.uid === id));
@@ -239,7 +276,7 @@ const srcVal = () => {
 const chance = () => {
   const s = srcVal(), t = U.tgt ? U.tgt.price : 0;
   if (s <= 0 || t <= s) return 0;
-  return Math.max(0.001, Math.min(90, s / t * 95));
+  return Math.max(0.001, Math.min(MAX_YELLOW_CHANCE, s / t * 95));
 };
 
 function syncTargetAfterRateChange() {
@@ -252,8 +289,9 @@ function syncTargetAfterRateChange() {
 function pickByChance(targetCh) {
   const s = srcVal();
   if (s <= 0) return toast('Выберите предмет или добавьте баланс ползунком');
-  const pct = Math.max(0.001, Math.min(90, targetCh));
-  const want = s * 95 / pct;
+  const pct = Math.max(0.001, Math.min(UPGRADE_MAX_CHANCE, targetCh));
+  const yellowPct = Math.max(0.001, pct - greenChanceForStep(0));
+  const want = s * 95 / yellowPct;
   const tgt = findUpgradeTarget(s, want);
   if (!tgt) return toast('Нет предметов дороже ставки');
   U.tgt = tgt;
@@ -318,12 +356,16 @@ function viewUp() {
   const s = srcVal();
   const ch = chance();
   const gCh = ch ? greenChanceForStep(0) : 0;
+  const ownItems = S.inv.slice().sort((a, b) =>
+    U.invSortDir === 'asc' ? a.price - b.price : b.price - a.price
+  );
 
   const tg = allItems()
     .filter(i => i.price > s)
     .sort((a, b) => U.sortDir === 'asc' ? a.price - b.price : b.price - a.price);
   const query = U.search.trim().toLocaleLowerCase();
-  const shownTargets = tg.filter(i => i.name.toLocaleLowerCase().includes(query));
+  const matchingTargets = tg.filter(i => i.name.toLocaleLowerCase().includes(query));
+  const shownTargets = matchingTargets.slice(0, U.targetLimit);
 
   view().innerHTML = `
     <div class="up-top">
@@ -345,15 +387,15 @@ function viewUp() {
           <div class="orbit" id="orb"><div class="pointer-in"></div></div>
           ${renderWheelSvg(ch, gCh)}
           <div class="wheel-center">
-            <div class="main-p">${ch ? fmtPct(ch) : '0%'}</div>
+            <div class="main-p">${ch ? fmtPct(Math.min(UPGRADE_MAX_CHANCE, ch + gCh)) : '0%'}</div>
           </div>
         </div>
         <div class="presets">
           ${[2, 5, 10].map(k => `<button data-x="${k}">x${k}</button>`).join('')}
-          ${[30, 50, 75].map(k => `<button data-p="${k}">${k}%</button>`).join('')}
+          ${[30, 50, UPGRADE_MAX_CHANCE].map(k => `<button data-p="${k}">${k}%</button>`).join('')}
         </div>
         <div class="custom-ch">
-          <input id="cch" type="number" step="0.001" min="0.001" max="90" placeholder="Шанс (до 0.01%)">
+          <input id="cch" type="number" step="0.001" min="0.001" max="${UPGRADE_MAX_CHANCE}" placeholder="Шанс (0.001–${UPGRADE_MAX_CHANCE}%)">
           <button class="btn alt" id="cchBtn" style="padding:5px 10px">OK</button>
         </div>
       </div>
@@ -387,18 +429,22 @@ function viewUp() {
       <div class="panel">
         <div class="up-list-h">
           <h3>Мои предметы (${S.inv.length})</h3>
-          <span style="font-size:12px;color:var(--mu)">Можно выбрать 2+ предмета</span>
+          <button class="sort-btn" id="sortInvPrice" type="button" aria-label="Сортировать мои предметы по цене">
+            <span>Цена</span>
+            ${sortArrowSvg(U.invSortDir)}
+          </button>
         </div>
+        <div class="up-list-note">Можно выбрать 2+ предмета</div>
         <div class="scroll grid" style="grid-template-columns:repeat(auto-fill,minmax(122px,1fr))">
-          ${S.inv.length
-            ? S.inv.slice().reverse().map(i => card(i, '', `pick ${U.uids.includes(i.uid) ? 'sel' : ''}" data-u="${i.uid}`)).join('')
+          ${ownItems.length
+            ? ownItems.map(i => card(i, '', `pick ${U.uids.includes(i.uid) ? 'sel' : ''}" data-u="${i.uid}`)).join('')
             : '<div class="empty">Инвентарь пуст</div>'}
         </div>
       </div>
 
       <div class="panel">
         <div class="up-list-h">
-          <h3>Выбрать предмет (<span id="targetCount">${shownTargets.length}</span>)</h3>
+          <h3>Выбрать предмет (<span id="targetCount">${matchingTargets.length}</span>)</h3>
           <button class="sort-btn" id="sortPrice" type="button">
             <span>Цена</span>
             ${sortArrowSvg(U.sortDir)}
@@ -407,7 +453,7 @@ function viewUp() {
         <input class="target-search" id="targetSearch" type="search" value="${esc(U.search)}" placeholder="Поиск по названию" aria-label="Поиск по названию">
         <div class="scroll grid" id="targetList" style="grid-template-columns:repeat(auto-fill,minmax(122px,1fr))">
           ${tg.length
-            ? `${shownTargets.map(i => card(i, '', `pick ${U.tgt && U.tgt.name === i.name ? 'sel' : ''}" data-t="${esc(i.name)}" data-search="${esc(i.name.toLocaleLowerCase())}`)).join('')}<div class="empty" id="targetEmpty" ${shownTargets.length ? 'hidden' : ''}>Ничего не найдено</div>`
+            ? `${shownTargets.map(i => card(i, '', `pick ${U.tgt && U.tgt.name === i.name ? 'sel' : ''}" data-t="${esc(i.name)}`)).join('')}<div class="empty" id="targetEmpty" ${matchingTargets.length ? 'hidden' : ''}>Ничего не найдено</div>${shownTargets.length < matchingTargets.length ? `<button class="btn alt" id="moreTargets" type="button" style="grid-column:1/-1">Показать ещё ${matchingTargets.length - shownTargets.length}</button>` : ''}`
             : '<div class="empty" id="targetEmpty">Нет предметов дороже ставки</div>'}
         </div>
       </div>
@@ -426,21 +472,26 @@ function viewUp() {
     U.sortDir = U.sortDir === 'asc' ? 'desc' : 'asc';
     render();
   };
+  $('#sortInvPrice').onclick = () => {
+    U.invSortDir = U.invSortDir === 'asc' ? 'desc' : 'asc';
+    render();
+  };
 
   $('#targetSearch').oninput = e => {
     U.search = e.target.value;
-    const q = U.search.trim().toLocaleLowerCase();
-    const cards = $$('[data-t]', $('#targetList'));
-    let visible = 0;
-    cards.forEach(item => {
-      item.hidden = !item.dataset.search.includes(q);
-      if (!item.hidden) visible++;
-    });
-    $('#targetCount').textContent = visible;
-    const empty = $('#targetEmpty');
-    empty.hidden = cards.length > 0 && visible > 0;
-    if (!cards.length) empty.textContent = 'Нет предметов дороже ставки';
-    else empty.textContent = 'Ничего не найдено';
+    U.targetLimit = UPGRADE_TARGET_PAGE_SIZE;
+    const cursor = e.target.selectionStart;
+    render();
+    const search = $('#targetSearch');
+    search.focus();
+    search.setSelectionRange(cursor, cursor);
+  };
+  const moreTargets = $('#moreTargets');
+  if (moreTargets) moreTargets.onclick = () => {
+    const scrollTop = $('#targetList').scrollTop;
+    U.targetLimit += UPGRADE_TARGET_PAGE_SIZE;
+    render();
+    $('#targetList').scrollTop = scrollTop;
   };
 
   $$('[data-rm]').forEach(e => e.onclick = () => {
@@ -462,7 +513,9 @@ function viewUp() {
   $$('[data-p]').forEach(b => b.onclick = () => pickByChance(+b.dataset.p));
   $('#cchBtn').onclick = () => {
     const v = parseFloat($('#cch').value);
-    if (isNaN(v) || v < 0.001 || v > 90) return toast('Введите шанс от 0.001 до 90%');
+    if (isNaN(v) || v < 0.001 || v > UPGRADE_MAX_CHANCE) {
+      return toast(`Введите шанс от 0.001 до ${UPGRADE_MAX_CHANCE}%`);
+    }
     pickByChance(v);
   };
   $('#go').onclick = spin;
@@ -539,7 +592,8 @@ async function spin() {
       const nextTgt = findUpgradeTarget(currentPrize.price, currentPrize.price * 2);
       if (!nextTgt) break;
 
-      const x2Chance = Math.max(0.5, Math.min(90, (currentPrize.price / nextTgt.price) * 95));
+      const stepGreenChance = greenChanceForStep(step);
+      const x2Chance = Math.max(0.5, Math.min(UPGRADE_MAX_CHANCE - stepGreenChance, (currentPrize.price / nextTgt.price) * 95));
       const gPct = Math.min(gChance, Math.max(0.1, 95 - x2Chance));
       const sAng = sectorAngles(x2Chance, gPct);
       const sRes = pickAngleForOutcome(x2Chance, gPct, sAng);
@@ -563,6 +617,7 @@ async function spin() {
   }
 
   S.inv.push(currentPrize);
+  markNewItems([currentPrize]);
   save();
   busy = false;
   // Оставляем улучшенный предмет выбранным для следующего шага апгрейда
@@ -580,6 +635,10 @@ async function spin() {
 /* ---------- Инвентарь ---------- */
 const sel = new Set();
 function viewInv() {
+  if (S.newInv.length) {
+    S.newInv = [];
+    save();
+  }
   [...sel].forEach(u => S.inv.some(i => i.uid === u) || sel.delete(u));
   const tot = S.inv.reduce((s, i) => s + i.price, 0);
   const st = S.inv.filter(i => sel.has(i.uid)).reduce((s, i) => s + i.price, 0);
@@ -644,6 +703,7 @@ function render() {
   syncNavIcons();
   syncBalanceDisplay();
   const k = (location.hash.slice(1) in R) ? location.hash.slice(1) : 'cases';
+  document.body.classList.toggle('winter-theme', V.case?.season === 'winter');
   $$('#nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + k));
   save();
   syncBalanceDisplay();
