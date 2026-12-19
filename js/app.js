@@ -278,7 +278,7 @@ function casePage(c) {
     groupedItems.set(key, group);
   }
   const contents = [...groupedItems.values()]
-    .sort((a, b) => b.weightedPrice / b.chance - a.weightedPrice / a.chance)
+    .sort((a, b) => a.chance - b.chance)
     .map(({ item, chance, weightedPrice }) => ({
       ...item,
       name: item.baseName || item.name,
@@ -771,6 +771,7 @@ async function spin() {
   if (U.addBal > S.bal) return toast('Недостаточно средств');
 
   busy = true;
+  document.body.classList.add('upgrade-spin-active');
   const tgt = U.tgt;
   const usedBal = U.addBal;
   S.bal -= usedBal;
@@ -778,7 +779,7 @@ async function spin() {
   save();
   syncBalanceDisplay();
 
-  const orb = $('#orb');
+  let orb = $('#orb');
   const gCh0 = greenChanceForStep(0);
   const ang0 = sectorAngles(ch, gCh0);
   const res0 = pickAngleForOutcome(ch, gCh0, ang0);
@@ -787,6 +788,7 @@ async function spin() {
 
   if (res0.outcome === 'miss') {
     busy = false;
+    document.body.classList.remove('upgrade-spin-active');
     U.uids = []; U.addBal = 0; U.tgt = null; U.search = '';
     modal(`<h3 class="lose" style="margin-top:0">Неудача</h3><p class="inline-price">Ставка сгорела: ${coinPrice(s)}</p>`);
     render();
@@ -794,29 +796,42 @@ async function spin() {
   }
 
   let currentPrize = mk(tgt);
+  let currentPrizeStored = false;
   const streakSteps = [];
 
   if (res0.outcome === 'green') {
     let step = 0;
     while (true) {
-      const gChance = greenChanceForStep(step);
       const nextTgt = findUpgradeTarget(currentPrize.price, currentPrize.price * 2);
       if (!nextTgt) break;
 
-      const stepGreenChance = greenChanceForStep(step);
+      S.inv.push(currentPrize);
+      currentPrizeStored = true;
+      U.uids = [currentPrize.uid];
+      U.addBal = 0;
+      U.tgt = nextTgt;
+      viewUp();
+      orb = $('#orb');
+
+      const stepGreenChance = greenChanceForStep(0);
       const x2Chance = Math.max(0.5, Math.min(UPGRADE_MAX_CHANCE - stepGreenChance, (currentPrize.price / nextTgt.price) * 95));
-      const gPct = Math.min(gChance, Math.max(0.1, 95 - x2Chance));
+      const gPct = Math.min(stepGreenChance, Math.max(0.1, 95 - x2Chance));
       const sAng = sectorAngles(x2Chance, gPct);
       const sRes = pickAngleForOutcome(x2Chance, gPct, sAng);
 
       await animateOrbit(orb, 1440 + sRes.deg, 2200);
 
       if (sRes.outcome === 'yellow') {
+        S.inv = S.inv.filter(item => item.uid !== currentPrize.uid);
         currentPrize = mk(nextTgt);
+        S.inv.push(currentPrize);
+        currentPrizeStored = true;
         streakSteps.push(`Шаг ${step + 1}: авто-x2 залетел → ${currentPrize.name} (${fmt(currentPrize.price)})`);
         break;
       } else if (sRes.outcome === 'green') {
+        S.inv = S.inv.filter(item => item.uid !== currentPrize.uid);
         currentPrize = mk(nextTgt);
+        currentPrizeStored = false;
         streakSteps.push(`Шаг ${step + 1} (зелёное ${fmtPct(gPct)}): авто-x2 → ${currentPrize.name} (${fmt(currentPrize.price)}), стрик продолжается!`);
         step++;
         continue;
@@ -827,10 +842,11 @@ async function spin() {
     }
   }
 
-  S.inv.push(currentPrize);
+  if (!currentPrizeStored) S.inv.push(currentPrize);
   markNewItems([currentPrize]);
   save();
   busy = false;
+  document.body.classList.remove('upgrade-spin-active');
   // Оставляем улучшенный предмет выбранным для следующего шага апгрейда
   U.uids = [currentPrize.uid];
   U.addBal = 0;

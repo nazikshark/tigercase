@@ -28,6 +28,10 @@ const catalogStats = JSON.parse(vm.runInContext(`JSON.stringify({
     return CATALOG.filter(item => item.shape !== 'sticker' && item.baseName === base.name).length === expected;
   })
 })`, context));
+const greenChanceByStep = JSON.parse(vm.runInContext(
+  'JSON.stringify([0, 1, 2, 5].map(greenChanceForStep))',
+  context
+));
 
 test('curated catalog has 524 unique base skins and real API variants', () => {
   assert.equal(catalogStats.baseCount, 524);
@@ -164,6 +168,10 @@ test('Knife case mirrors the tiny jackpot chance and low-loss common drop', () =
   const expectedValue = knifeCase.items.reduce((sum, item) => sum + item.price * item.w, 0);
   assert.ok(Math.abs(totalChance - 1) < 1e-12);
   assert.ok(expectedValue / knifeCase.price > 0.942);
+});
+
+test('upgrade streak keeps the initial green chance on every step', () => {
+  assert.deepEqual(greenChanceByStep, [1.5, 1.5, 1.5, 1.5]);
 });
 
 test('all cases have transparent cropped artwork', () => {

@@ -110,10 +110,9 @@ function caseDrops(casePrice, items, options = {}) {
   ];
 }
 
-// Базовый шанс зелёной зоны (1.5%) и спад на каждом шаге стрика
-function greenChanceForStep(step) {
-  const base = 1.5;
-  return Math.max(0.15, base / Math.pow(1.65, Math.max(0, step)));
+// Базовый шанс зелёной зоны остаётся одинаковым на каждом шаге стрика
+function greenChanceForStep() {
+  return 1.5;
 }
 
 const BASE_CATALOG = [
